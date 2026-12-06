@@ -12,7 +12,7 @@ import {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { botMetaOf, botNewMainRpc, botRetireRpc } from "../shared/rpc";
+import { type TidyStatus, botMetaOf, botNewMainRpc, botRetireRpc, tidyNowRpc, tidySetRpc, tidyStatusRpc, tidyUndoRpc } from "../shared/rpc";
 
 const ROLES = ["main", "side"] as const;
 
@@ -106,6 +106,100 @@ function RecentRuns({ botId, styles, open }: { botId: string; styles: Styles; op
   );
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function summaryLines(last: NonNullable<TidyStatus["last"]>) {
+  return [
+    ...last.learned.map((t) => `+ ${t}`),
+    ...last.replaced.map((t) => `− ${t} (replaced)`),
+    ...last.filed.map((f) => `→ ${plural(f.count, "line")} filed to memory/${f.topic}.md`),
+    ...(last.moved ? [`→ ${plural(last.moved, "line")} moved to memory/archive.md`] : []),
+    ...(last.dropped ? [`${plural(last.dropped, "secret-looking line")} left out`] : []),
+  ];
+}
+
+/** Nightly memory tidy-up: its switch, Tidy now, what the last one changed, and Undo for each change. */
+function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
+  const status = useRpc(tidyStatusRpc);
+  const query = useQuery({ queryKey: ["homebot.tidy", botId], queryFn: () => status({ botId }), refetchInterval: (q) => (q.state.data?.running ? 3_000 : 20_000) });
+  const refetch = () => void query.refetch();
+  const now = useMutation({ mutationFn: useRpc(tidyNowRpc), onSettled: refetch });
+  const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
+  const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
+  const [open, setOpen] = useState(false);
+  const data = query.data;
+  const error = query.error ?? now.error ?? set.error ?? undo.error;
+  const run = data?.lastRun;
+  const when = (at: number) => new Date(at).toLocaleString();
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={styles.label}>Memory tidy-up</Text>
+      {data ? (
+        <>
+          <Text style={styles.muted}>
+            {data.running
+              ? "Tidying now…"
+              : run
+                ? `Last run ${when(run.at)}${run.by === "now" ? " (Tidy now)" : ""}: ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
+                : data.on
+                  ? "Runs each night from 3 AM when there are new chats."
+                  : "Off"}
+          </Text>
+          {data.last ? (
+            <View style={styles.row}>
+              <Text style={styles.muted}>Last change, {when(data.last.at)}</Text>
+              {summaryLines(data.last).map((line, i) => (
+                <Text key={i} style={styles.text}>
+                  {line}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <Pressable accessibilityRole="button" disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} style={styles.button}>
+              <Text style={styles.buttonText}>{data.running ? "Tidying…" : "Tidy now"}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={set.isPending} onPress={() => set.mutate({ botId, on: !data.on })} style={styles.button}>
+              <Text style={styles.buttonText}>{data.on ? "Turn nightly off" : "Turn nightly on"}</Text>
+            </Pressable>
+            {data.history.length ? (
+              <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={styles.button}>
+                <Text style={styles.buttonText}>{open ? "Hide history" : "History"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {open
+            ? data.history.map((row) => (
+                <View key={row.id} style={styles.row}>
+                  <Text style={styles.muted}>
+                    {when(row.at)} · +{row.added.length} −{row.removed.length}
+                    {row.undone ? " · undone" : ""}
+                  </Text>
+                  {row.added.map((l, i) => (
+                    <Text key={`a${i}`} style={styles.text}>
+                      + {l}
+                    </Text>
+                  ))}
+                  {row.removed.map((l, i) => (
+                    <Text key={`r${i}`} style={styles.muted}>
+                      − {l}
+                    </Text>
+                  ))}
+                  {row.undone ? null : (
+                    <Pressable accessibilityRole="button" disabled={undo.isPending || data.running} onPress={() => undo.mutate({ botId, rowId: row.id })} style={[styles.danger, { marginTop: 6 }]}>
+                      <Text style={styles.dangerText}>Undo</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))
+            : null}
+        </>
+      ) : null}
+      {error ? <Text style={styles.error}>{String(error.message ?? error)}</Text> : null}
+    </View>
+  );
+}
+
 export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => makeStyles(theme, layout.compact), [theme, layout.compact]);
   const hb = useWorkspace(workspaceId, (ws) => botMetaOf(ws.metadata));
@@ -158,6 +252,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
           );
         })}
         <RecentRuns botId={botId} styles={styles} open={open} />
+        <MemoryTidy botId={botId} styles={styles} />
       </View>
       <View style={styles.column}>
         <Text style={styles.label}>Home</Text>

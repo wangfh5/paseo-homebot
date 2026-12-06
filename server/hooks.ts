@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type BotRole, botMetaOf } from "../shared/rpc";
 import { clearMainIfArchived, syncBots } from "./bots";
+import { capture } from "./handle";
 import { MARKER, botLabel, canonical, readRegular, readMarker } from "./home";
 
 /**
@@ -127,6 +128,7 @@ export function registerHooks(server: PluginServerContext) {
   server.addHook(
     "agent.turn.after",
     safe("agent.turn.after", async ({ agent }, { paseo }) => {
+      capture(paseo);
       if (!botMetaOf(agent.metadata)) return;
       void syncBots(paseo, 60_000).catch((error) => console.error("[homebot] sync failed:", String(error)));
     }),

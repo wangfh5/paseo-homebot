@@ -85,3 +85,54 @@ export function botMetaOf(metadata: unknown): (BotWorkspaceMeta & Partial<BotAge
   if (typeof botId !== "string" || typeof home !== "string") return null;
   return hb as BotWorkspaceMeta & Partial<BotAgentMeta>;
 }
+
+// --- memory tidy-up
+
+const tidySummary = z.object({
+  at: z.number(),
+  tookMs: z.number(),
+  chats: z.number(),
+  rowId: z.string().nullable(),
+  /** New facts, as their text. */
+  learned: z.array(z.string()),
+  /** Old facts a newer one replaced. */
+  replaced: z.array(z.string()),
+  filed: z.array(z.object({ topic: z.string(), count: z.number() })),
+  /** Lines moved to memory/archive.md. */
+  moved: z.number(),
+  /** Secret-looking new lines left out. */
+  dropped: z.number(),
+});
+export type TidySummary = z.infer<typeof tidySummary>;
+
+const tidyStatus = z.object({
+  on: z.boolean(),
+  running: z.boolean(),
+  /** The last tidy-up that changed something. */
+  last: tidySummary.nullable(),
+  /** The last tidy-up that ended, changed or not. */
+  lastRun: z
+    .object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() })
+    .nullable(),
+  /** Changes to MEMORY.md, newest first. */
+  history: z.array(z.object({ id: z.string(), at: z.number(), added: z.array(z.string()), removed: z.array(z.string()), undone: z.boolean() })),
+});
+export type TidyStatus = z.infer<typeof tidyStatus>;
+
+export const tidyStatusRpc = defineRpc({ name: "bot.tidy.status", input: botRef, output: tidyStatus });
+
+/** Starts a tidy-up now, even with no new chats; refused while one runs or a chat of the bot is working. */
+export const tidyNowRpc = defineRpc({ name: "bot.tidy.now", input: botRef, output: z.object({ accepted: z.literal(true) }) });
+
+/** Takes back one tidy-up's change to MEMORY.md; lines edited since stay as they are. */
+export const tidyUndoRpc = defineRpc({
+  name: "bot.tidy.undo",
+  input: z.object({ botId: z.string(), rowId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const tidySetRpc = defineRpc({
+  name: "bot.tidy.set",
+  input: z.object({ botId: z.string(), on: z.boolean() }),
+  output: z.object({ ok: z.literal(true) }),
+});

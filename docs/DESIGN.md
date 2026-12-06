@@ -115,7 +115,7 @@ Every run, silent or not, ends with Paseo's native "Agent finished" notice (body
 | Bots section | `addSidebarHeaderItem` | "Bots" and "+" (the bot form, with a New folder / Existing folder switch), then one `SidebarRow` per bot workspace of every connected host (`useWorkspaces` on `metadata.homebot`, no `hosts` filter: the section is drawn by the selected host, which changes with the workspace or panel opened): `metadata.homebotIcon` (fallback Lucide `Bot`), name (with the host label when bots span several hosts), and a status badge on the icon's corner drawn like Paseo's project badge (its `statusDot*` colours, hard-coded light and dark since plugin themes lack them): Paseo's own `indicator` of the bot project's live, non-background workspaces on the bot's host (main, side and Slack chats, workers, schedule runs; it alone sees pending permissions), first of needs input (amber `!`), failed (red dot), working (turning ring); else a green dot when any of those chats has an unread finish, except workers (`parentAgentId`: they report to the chat that started them) and chats whose agent metadata `homebotDelivered` is true (a channel plugin sets it while the chat's last reply reached the owner elsewhere, as homebot-channels does for Slack). Mounting calls `bot.sync` on the selected host (TanStack Query, 60 s stale). A tap opens `open-chat` with the bot's `hostId`; plugin RPCs reach only the selected host, so a bot elsewhere with no live main opens its workspace instead of `ensureMain`. |
 | Open-chat screen | `addScreen` `open-chat` | Sidebar items cannot navigate to an agent; the row opens this screen, which calls `navigation.openAgent` with the live main, or first `bot.open-main` (`ensureMain`) when there is none. |
 | New bot form | `addScreen` `bot-form` | name, icon picker (4 glyphs, 6 gradients, previewed with `Icon`), parent folder; also Adopt |
-| Bot panel | `addWorkspacePanel`, `locations: ["explorer"]` | main and side chats from `useAgents`; the latest 5 scheduled runs from `paseo.agents.list` with archived agents (the client store holds none); home path; New main chat; Slack… (`useWorkspaceLayout(...).open({ panelId: "homebot-channels/slack" }, { placement: { type: "explorer" } })`, the only reference to the channels plugin; a throw shows "needs the homebot-channels plugin"); Retire (tap twice). One column, sized for the Explorer. |
+| Bot panel | `addWorkspacePanel`, `locations: ["explorer"]` | main and side chats from `useAgents`; the latest 5 scheduled runs from `paseo.agents.list` with archived agents (the client store holds none); home path; memory tidy-up (`bot.tidy.status` polled every 20 s, 3 s while running: last run, last change summary, Tidy now, nightly switch, history with Undo); New main chat; Slack… (`useWorkspaceLayout(...).open({ panelId: "homebot-channels/slack" }, { placement: { type: "explorer" } })`, the only reference to the channels plugin; a throw shows "needs the homebot-channels plugin"); Retire (tap twice). One column, sized for the Explorer. |
 | Command Center | `addCommandCenterItem` | global "New bot…", "Adopt folder as bot…"; workspace "New main chat" (open a main from the Bots section) |
 | Slash command | `addSlashCommand` | `/newmain [force]` |
 | Notifications | server `notifications.send` | "New main chat ready", rotation errors. The flush turn also raises Paseo's native "Agent finished" notice for the old main (body usually `NO_REPLY`). |
@@ -133,10 +133,14 @@ server/templates.ts  home templates as strings (the server bundle is evaluated f
 shared/icon.ts       icon.svg generator, used by the form preview and the seeding
 server/bots.ts       create, adopt, ensureMain, rotation and its worker guard, retire, locks
 server/hooks.ts      create.before, open.before, create.after, archive.after; rules text
+server/tidy.ts       memory tidy-up: timer, chat reading, prompt, run, apply, undo, state
+server/memory-lines.ts  MEMORY.md as facts: diff, apply, draft parsing and checks (pure)
+server/tidy-schedule.ts when a nightly tidy-up is due (pure)
+server/handle.ts     a Paseo handle outside calls: the first one a hook or RPC carries, else self-connect
 client/              Bots section and open-chat screen, Bot panel, New bot / Adopt form
 ```
 
-RPCs: `bot.create`, `bot.adopt` → `{botId, workspaceId, mainAgentId}`, `bot.new-main {botId, flush?, force?} → {accepted}`, `bot.open-main {botId} → {agentId}` (`ensureMain`), `bot.sync {} → {ok}`, `bot.retire {botId} → {ok}`.
+RPCs: `bot.create`, `bot.adopt` → `{botId, workspaceId, mainAgentId}`, `bot.new-main {botId, flush?, force?} → {accepted}`, `bot.open-main {botId} → {agentId}` (`ensureMain`), `bot.sync {} → {ok}`, `bot.retire {botId} → {ok}`, `bot.tidy.status {botId}`, `bot.tidy.now {botId} → {accepted}`, `bot.tidy.undo {botId, rowId} → {ok}`, `bot.tidy.set {botId, on} → {ok}`.
 
 `bot.sync` (`syncBots`) reads each live bot's `<home>/icon.svg` (regular file, at most 64 KiB, must pass `findSvgIconProblem`), drops an XML prolog, comments or DOCTYPE before `<svg` (editor exports), prefixes its ids with the bot id (inline icons share one web page, where two `id="g"` would share one gradient), writes the result (or null, which removes it) to the workspace's `metadata.homebotIcon` when it changed, and assigns the `bot` label (matched case-insensitively) to a bot workspace that lacks it, once per workspace per daemon run. Plugin server code gets no Paseo client at start, so this is how bots made before the label get it: the first time an app shows the Bots section after a daemon start. Workspace snapshots reach the app from every connected host, so the icon lives in metadata rather than an RPC answer. It also runs after `bot.create` / `bot.adopt` and after a bot agent's turn (at most once a minute), which catches an icon redrawn by the bot. RPC names must match `^[a-z][a-z0-9._-]*$`.
 
@@ -156,7 +160,7 @@ Fail-safe rules (one throwing open hook once broke every create and send on a da
 3. Blocking hooks do only synchronous, size-bounded reads of regular files (`homebot.json` ≤16 KB, `SOUL.md` ≤20 KB).
 4. The plugin never modifies an agent without `metadata.homebot` and never touches a schedule.
 
-Storage: identity and preferences in the home; pointers in workspace and agent metadata; locks and the pending-rotation map in memory. No settings document, no plugin data directory, no runtime dependencies, no build step.
+Storage: identity and preferences in the home; tidy-up state and history in `<home>/.homebot/tidy.json`; pointers in workspace and agent metadata; locks, the pending-rotation map and running tidy-ups in memory. No settings document, no plugin data directory, no runtime dependencies, no build step.
 
 ## 9. Limits
 
@@ -172,13 +176,28 @@ Storage: identity and preferences in the home; pointers in workspace and agent m
 - `bot.sync` assigns a missing `bot` label once per workspace per daemon run, so a label taken off a bot workspace by hand comes back after the next daemon (or plugin) restart.
 - A replaced `icon.svg` shows in the Bots section after the next icons fetch (the section remounts, or a minute has passed). An icon that fails Paseo's SVG check shows the Lucide `Bot` icon; id scoping covers quoted `id`, `url(#…)` and `href="#…"` only.
 - With homebot on several hosts Paseo renders the Bots section once, for the host of the screen on show (else the host last picked in a homebot screen); it lists that host's bots only.
+- The tidy-up's checks bound what a draft can do but not whether a merged or replaced fact is right; History and Undo are the remedy. The bot's chats can write `MEMORY.md` at any time; the tidy-up only avoids overwriting them (the live re-read and the changed-line refusal), it does not lock them out. Its run reads the 200 most recently updated agents on the host.
 - A non-Claude agent created with a preset `metadata.homebot` keeps that stamp and its role (listed under `main` if preset `main`) in the Bot panel; it gets no rules, so this is cosmetic.
+
+## 10. Memory tidy-up
+
+Modelled on Orca's nightly Tidy-up. Claude Code's own `autoDreamEnabled` cannot be relied on and turns `MEMORY.md` into a pure index; homebot keeps the dated fact lines (`- YYYY-MM-DD fact`, optional ` · from: X`) that Orca-era bots use, and Claude's own index lines (`- [Title](file.md) — hook`) stay untouched because only dated lines are ever taken out.
+
+When: a 5-minute timer (`startTidyTimer`) on the plugin's Paseo handle. Each night starts at 3 AM local, plus a fixed per-bot offset under an hour (`sha256(botId)`); a run is due from then until the next night unless this night already ran, found no new chats (`checkedAt`), or failed three times (retries 30 minutes apart). A host asleep through the night catches up on its first awake tick. A night that began before this host first saw the bot (`offeredAt`) or before the switch was last turned on (`tidyUp.since`) is not caught up, so installing homebot does not tidy every bot at once. One run per bot at a time; it starts only while no chat of the bot (any role) is running or initializing.
+
+Reads: chats with `metadata.homebot.role` main, previous or side (Slack chats are side chats) whose timeline has entries since the watermark: `through` (the start of the last run that applied), else `firstFrom` (where the first, failed, run read from), else 24 h before `offeredAt`. From each, the owner's user messages (a Slack frame gives only its body: no `<context>` thread history, no markup; the retire flush prompt and slash commands are dropped) and the last assistant message of each turn only the owner asked (a turn with a worker notice or another agent's message, both `paseo-agent-message:` tool calls, gives nothing of the bot's). At most 20 chats, newest first, 4,000 characters each, 40,000 in all; topic files 3,000 characters each and 12,000 in all; the archive's last 6,000. Scheduled runs never wait for chats; Tidy now runs even with none.
+
+Run: a background Claude agent on `main.model` in mode `default`, in `$TMPDIR/homebot-tidy` (outside the home, so it is not stamped as a bot chat and loads no soul), with `extraArgs: {tools: ""}` (no built-in tools), labelled `homebot.tidy=<botId>`, archived when it ends; 10 minutes at most. A tidy-up agent left behind by a restart is archived on the next tick, and the run is recorded as "stopped before it finished".
+
+Apply (`memory-lines.ts`): parse the `BEGIN/END` blocks; refuse a bad topic name (`archive` reserved), a filed line that is not a word-for-word copy of a `MEMORY.md` line, more than 20 filed, an added line that is not a list line, more replaced lines than added ones, more other lines taken out (moved or merged) than `max(ceil(facts/5), facts−60)`, more added than removed + 6, or a result past 200 lines that is not shorter. Secret-looking new lines are dropped; undated lines are never taken out. Then, synchronously: read the live `MEMORY.md`, refuse if a line the draft takes out has changed or gone (a chat's newer edit wins; the next run tries again), write topic files (each line once), then the archive (`· moved <date>`, or `~~fact~~ · replaced <date>`), then `MEMORY.md` with the change applied by fact (added lines after their anchor line). Only a run that applied moves the watermark; a failure keeps its chats.
+
+History: one row per change (added and removed lines, kept 90 days, last 10 shown). Undo applies the reverse change exactly: it takes out only lines still written as the tidy-up wrote them, and puts back removed lines only when their fact is absent, so later edits stay. Topic and archive files keep their copies. Undo is refused while a run is going.
 
 ## Removed and why
 
 | Removed | Why |
 | --- | --- |
-| Message channels (router, Feishu and loopback connectors, settings document and screen, self-connect handle, thread chats and their deny list, reply routing, the lark SDK and the build step) | The in-app experience comes first; channels return later as a separate plugin. |
+| Message channels (router, Feishu and loopback connectors, settings document and screen, thread chats and their deny list, reply routing, the lark SDK and the build step) | The in-app experience comes first; channels return later as a separate plugin. |
 | Heartbeats (CLI wiring, reconcile, `PASEO_AGENT_ID` impersonation, reading `$PASEO_HOME/schedules`, `bot.set-heartbeat`, `/heartbeat`, `HEARTBEAT.md`, the badge text, `lastHeartbeatAt`) | Paseo's new-agent schedules do recurring work in their own chat and notify natively. |
 | Scoped permission auto-deny and `permissionTimeoutSec` | It existed for unattended heartbeat turns in the main; a schedule run is its own agent. |
 | Plugin permission notification | Paseo already sends "Agent needs permission". |

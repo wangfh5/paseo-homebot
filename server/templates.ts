@@ -23,4 +23,5 @@ export const SETTINGS_JSON = `${JSON.stringify(
 `;
 
 export const GITIGNORE = `.claude/settings.local.json
+.homebot/
 `;

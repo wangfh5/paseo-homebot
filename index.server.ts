@@ -1,7 +1,20 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { adoptBot, createBot, ensureMain, newMain, retireBot, setNotifications, syncBots } from "./server/bots";
+import { adoptBot, createBot, ensureMain, findBot, newMain, retireBot, setNotifications, syncBots } from "./server/bots";
+import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
-import { botAdoptRpc, botCreateRpc, botNewMainRpc, botOpenMainRpc, botRetireRpc, botSyncRpc } from "./shared/rpc";
+import { setTidy, startTidyTimer, tidyNow, tidyStatus, tidyUndo } from "./server/tidy";
+import {
+  botAdoptRpc,
+  botCreateRpc,
+  botNewMainRpc,
+  botOpenMainRpc,
+  botRetireRpc,
+  botSyncRpc,
+  tidyNowRpc,
+  tidySetRpc,
+  tidyStatusRpc,
+  tidyUndoRpc,
+} from "./shared/rpc";
 
 export default function contribute(server: PluginServerContext) {
   setNotifications(server.notifications);
@@ -23,6 +36,18 @@ export default function contribute(server: PluginServerContext) {
   server.handle(botSyncRpc, async (_input, { paseo }) => (await syncBots(paseo), { ok: true as const }));
   server.handle(botRetireRpc, async ({ botId }, { paseo }) => retireBot(paseo, botId));
 
+  // Memory tidy-up: the Bot panel's calls, and a timer that needs a Paseo handle outside any call.
+  const homeOf = async (paseo: PluginHandlerContext["paseo"], botId: string) => (capture(paseo), (await findBot(paseo, botId)).meta.home);
+  server.handle(tidyStatusRpc, async ({ botId }, { paseo }) => tidyStatus(botId, await homeOf(paseo, botId)));
+  server.handle(tidyNowRpc, async ({ botId }, { paseo }) => tidyNow(paseo, botId, await homeOf(paseo, botId)));
+  server.handle(tidyUndoRpc, async ({ botId, rowId }, { paseo }) => tidyUndo(botId, await homeOf(paseo, botId), rowId));
+  server.handle(tidySetRpc, async ({ botId, on }, { paseo }) => setTidy(await homeOf(paseo, botId), on));
+  const stopTidy = startTidyTimer();
+  selfConnectSoon(() => true);
+
   registerHooks(server);
-  return () => {};
+  return () => {
+    stopTidy();
+    closeSelfConnection();
+  };
 }

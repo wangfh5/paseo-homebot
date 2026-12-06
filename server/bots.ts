@@ -27,7 +27,7 @@ type Workspace = Awaited<ReturnType<PaseoApi["workspaces"]["list"]>>["entries"][
 
 /** The Paseo workspace label on every bot workspace; the owner hides bots from the list with Paseo's label filter. */
 const BOT_LABEL = "bot";
-const FLUSH_PROMPT = "Before this chat is retired, save anything durable to memory. Then reply NO_REPLY.";
+export const FLUSH_PROMPT = "Before this chat is retired, save anything durable to memory. Then reply NO_REPLY.";
 
 let notifications: PluginNotifications | null = null;
 
@@ -59,7 +59,7 @@ const rotating = new Map<string, Promise<void>>();
 // --- lookup
 const dirOf = (w: Workspace) => w.workspaceDirectory ?? w.projectRootPath;
 
-async function listWorkspaces(paseo: PaseoApi): Promise<Workspace[]> {
+export async function listWorkspaces(paseo: PaseoApi): Promise<Workspace[]> {
   const all: Workspace[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 10; page++) {
@@ -105,7 +105,7 @@ async function setBotMeta(paseo: PaseoApi, workspaceId: string, meta: BotWorkspa
  * The SDK requires `provider/model`. A set `main.model` must be one Paseo lists for Claude (checked before
  * a rotation archives anything); unset means the model Paseo marks as Claude's default.
  */
-async function claudeModel(paseo: PaseoApi, model: unknown) {
+export async function claudeModel(paseo: PaseoApi, model: unknown) {
   const { models } = await paseo.providers.listModels("claude");
   const pick = model ? models?.find((m) => m.id === model) : (models?.find((m) => m.isDefault) ?? models?.[0]);
   if (!pick) throw new Error(model ? `main.model ${JSON.stringify(model)} is not a Claude model on this host` : "No Claude model available on this host");

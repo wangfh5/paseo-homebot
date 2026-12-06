@@ -12,6 +12,8 @@ export interface HomebotJson {
   /** Older bots only; new bots get none. When set it still prefixes chat titles and the rules head. */
   emoji?: string;
   main: { model?: string; modeId: string };
+  /** Nightly memory tidy-up; unset means on. `since`: when it was last turned on. */
+  tidyUp?: { on: boolean; since?: number };
 }
 
 export const MARKER = "homebot.json";

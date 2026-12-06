@@ -31,11 +31,12 @@ A bot home:
 
 ```
 <home>/
-  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{model?, modeId}}; older bots may also carry emoji
+  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{model?, modeId}, tidyUp?:{on, since?}}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   .claude/settings.json        # ask before editing SOUL.md; allow mcp__paseo__create_agent
   .claude/settings.local.json  # host-local autoMemoryDirectory
   .claude/skills/              # optional
+  .homebot/tidy.json           # memory tidy-up state and history (gitignored)
 ```
 
 ## Recurring work
@@ -74,6 +75,8 @@ Leave `~/.orca` as it is until the new bot has proven itself.
 ```bash
 npm install
 npm run typecheck
+npm test                     # memory tidy-up: draft checks, apply, undo, schedule
+node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5 (paseo CLI on PATH, Claude signed in; ~1 min)
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/   # client audit: no hits
 ```
 
