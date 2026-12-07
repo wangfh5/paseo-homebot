@@ -70,6 +70,7 @@ function rulesBlock(request: PluginSessionOpenRequest, hb: { home: string; role?
       head,
       MEMORY,
       "- Do the work yourself; do not start other agents (this chat is archived when the run ends).",
+      "- If you hit a problem and found the fix, note it where the next run will read it: in the skill that guided this run (its notes), else in memory.",
       "- When nothing needs the owner's attention, reply exactly NO_REPLY.",
     ].join("\n");
   }
