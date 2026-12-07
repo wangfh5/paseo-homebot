@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { botIconSvg, colorFor, type IconGlyph } from "../shared/icon";
+import { MEMORY_SEED } from "./memory-lines";
 import { CLAUDE_MD, GITIGNORE, SETTINGS_JSON, soulMd } from "./templates";
 
 export interface HomebotJson {
@@ -12,8 +13,8 @@ export interface HomebotJson {
   /** Older bots only; new bots get none. When set it still prefixes chat titles and the rules head. */
   emoji?: string;
   main: { model?: string; modeId: string };
-  /** Nightly memory tidy-up; unset means on. `since`: when it was last turned on. */
-  tidyUp?: { on: boolean; since?: number };
+  /** Memory tidy-up; unset means on, every night. `since`: when it was last turned on. */
+  tidyUp?: { on: boolean; every?: "night" | "week"; since?: number };
 }
 
 export const MARKER = "homebot.json";
@@ -127,7 +128,7 @@ export function seedHome(
   if (writeMarkerFile) write(MARKER, markerText(marker));
   write("CLAUDE.md", CLAUDE_MD);
   write("SOUL.md", soulMd(marker.name));
-  write("memory/MEMORY.md", "");
+  write("memory/MEMORY.md", MEMORY_SEED);
   write(".claude/settings.json", SETTINGS_JSON);
   write(".gitignore", GITIGNORE);
   write("icon.svg", botIconSvg(icon.glyph ?? "robot", icon.color ?? colorFor(marker.id)));

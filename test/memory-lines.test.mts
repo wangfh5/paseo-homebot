@@ -1,7 +1,7 @@
 // node --test test/memory-lines.test.mts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply, changeFor, checkDraft, diff, fileLines, parseDraft, withLines } from "../server/memory-lines.ts";
+import { apply, changeFor, checkDraft, diff, fileLines, parseDraft, undoChange, withLines } from "../server/memory-lines.ts";
 
 const MEMORY = `# Memory
 
@@ -52,24 +52,27 @@ test("lines without a date are never taken out; a draft without MEMORY.md is no 
   assert.equal(parseDraft("no blocks here"), null);
 });
 
-test("replacing several facts in a small memory is fine; calling lines replaced without new ones is not", () => {
+test("Orca's cap: replacing 2 of 3 facts is more than a fifth; repeated facts are merged into the draft's line", () => {
   const before = "- 2026-12-01 Report on Mondays.\n- 2026-11-30 Editor is Vim.\n- 2026-11-29 Lives in Kyoto.\n";
   const index = "- 2026-12-07 Report on Fridays.\n- 2026-12-07 Lives in Osaka.\n- 2026-11-30 Editor is Vim.\n";
   const replaced = "BEGIN REPLACED\n- 2026-12-01 Report on Mondays.\n- 2026-11-29 Lives in Kyoto.\nEND REPLACED";
-  assert.ok("plan" in checkDraft(before, draft(index, replaced)));
-  const all = "BEGIN REPLACED\n- 2026-12-01 Report on Mondays.\n- 2026-11-30 Editor is Vim.\n- 2026-11-29 Lives in Kyoto.\nEND REPLACED";
-  assert.match((checkDraft(before, draft("- 2026-12-07 Something new.\n", all)) as { refused: string }).refused, /replaced more/);
+  assert.match((checkDraft(before, draft(index, replaced)) as { refused: string }).refused, /too many/);
+  const twice = "- 2026-12-02 Editor is Vim.\n- 2026-12-01 Report on Mondays.\n- 2026-11-30 Editor is Vim.\n";
+  const checked = checkDraft(twice, draft("- 2026-11-30 Editor is Vim.\n- 2026-12-01 Report on Mondays.\n"));
+  assert.ok("plan" in checked);
+  const change = changeFor(checked.plan, twice);
+  assert.ok(!("refused" in change));
+  assert.equal(apply(twice, change).match(/Editor is Vim/g)!.length, 1);
 });
 
-test("refusals: too many out, too many in, bad topic, filing a new line, non-list lines", () => {
+test("refusals: too many out, too many in, bad topic, filing a new line", () => {
   const facts = Array.from({ length: 10 }, (_, i) => `- 2026-11-${String(10 + i)} Fact ${i}.`);
   const before = `${facts.join("\n")}\n`;
   assert.match((checkDraft(before, draft(`${facts.slice(0, 7).join("\n")}\n`)) as { refused: string }).refused, /too many/);
   const many = Array.from({ length: 7 }, (_, i) => `- 2026-12-07 New ${i}.`);
   assert.match((checkDraft(before, draft(`${[...many, ...facts].join("\n")}\n`)) as { refused: string }).refused, /too many/);
   assert.match((checkDraft(before, draft(before, "BEGIN memory/archive.md\nx\nEND memory/archive.md")) as { refused: string }).refused, /topic/);
-  assert.match((checkDraft(before, draft(before, "BEGIN memory/t.md\n- 2026-12-07 Not in MEMORY.md.\nEND memory/t.md")) as { refused: string }).refused, /does not have/);
-  assert.match((checkDraft(before, draft(`Plain prose line.\n${before}`)) as { refused: string }).refused, /list line/);
+  assert.match((checkDraft(before, draft(before, "BEGIN memory/t.md\n- 2026-12-07 Not in MEMORY.md.\nEND memory/t.md")) as { refused: string }).refused, /doesn't have/);
 });
 
 test("secret-looking new lines are left out", () => {
@@ -93,18 +96,16 @@ test("a line the draft takes out that changed since the run read it refuses the 
   assert.match(apply(grown, change), /Fresh fact from a chat/);
 });
 
-test("Undo puts back what a tidy-up took and takes out what it added, leaving later edits", () => {
-  const index = `${MEMORY.replace("- 2026-12-02 Release lesson: run the tests before tagging.\n", "").replace("- 2026-12-05", "- 2026-12-07 Owner moved to Tokyo.\n- 2026-12-05")}`;
+test("Undo (Orca's): takes out the lines still as written and puts back what it took; an edit since keeps the old words out", () => {
+  const index = MEMORY.replace("- 2026-12-02 Release lesson: run the tests before tagging.\n", "").replace("- 2026-12-05", "- 2026-12-07 Owner moved to Tokyo.\n- 2026-12-05");
   const change = diff(MEMORY, index);
   const after = apply(MEMORY, change);
   assert.equal(after, index);
-  const undo = { added: change.removed, removed: change.added };
-  assert.equal(apply(after, undo, true), MEMORY);
-  // The owner edited the tidy-up's new line since: Undo keeps their edit.
+  assert.equal(apply(after, undoChange(change, after, new Set())), MEMORY);
+  // The owner edited the tidy-up's new line since: their edit stays, and the old line stays out.
   const edited = after.replace("Owner moved to Tokyo.", "Owner moved to Osaka.");
-  const undone = apply(edited, undo, true);
-  assert.match(undone, /Owner moved to Osaka/);
-  assert.match(undone, /Release lesson/);
-  // The removed line is back already: not added twice.
-  assert.equal(apply(MEMORY, undo, true).match(/Release lesson/g)!.length, 1);
+  const undone = apply(edited, undoChange(change, edited, new Set()));
+  assert.equal(undone, edited);
+  // A later change touched the line: it is left alone too.
+  assert.equal(apply(after, undoChange(change, after, new Set(["Owner moved to Tokyo."]))), after);
 });

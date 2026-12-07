@@ -1,44 +1,85 @@
-// When a bot's nightly tidy-up is due. Pure, so `node --test` loads it.
+// When a bot's nightly tidy-up is due, ported from Orca (bot-memory-tidy-up.ts tidyUpDue / tidyUpOwed,
+// bot-background-run-history.ts slotTaken, bot-look-around-failures.ts). Pure, so `node --test` loads it.
 import { createHash } from "node:crypto";
 
-/** Nights run from 3 AM; each bot starts at its own fixed point in the first hour. Until 8 AM is "tonight". */
-const HOURS = { from: 3, until: 8 };
+/** A night's tidy-ups run from 3 AM; until 8 AM is "tonight". */
+export const HOURS = { from: 3, until: 8 };
+/** Each bot's nightly start lands at its own fixed point this far into the night. */
 const SPREAD_MS = 60 * 60_000;
-const RETRY_MS = 30 * 60_000;
-const TRIES_A_NIGHT = 3;
+/** After a run the host's sleep cut short, the night is tried again no sooner than this. */
+const ASLEEP_RETRY_MS = 15 * 60_000;
+/** Failed runs in a row (since it was last turned on) that turn the tidy-up off. */
+export const FAILURES_TO_TURN_OFF = 10;
+const DAY_MS = 24 * 60 * 60_000;
 
-interface Schedule {
+export interface ScheduleRun {
+  startedAt: number;
+  endedAt?: number;
+  error?: string;
+  /** Failed while the host slept: neither a failure nor a success, and the night is tried again. */
+  asleep?: boolean;
+}
+export interface Schedule {
+  /** Chats are read from here on: when the last tidy-up that applied started. */
+  through?: number;
   /** When a night found nothing new to tidy. */
   checkedAt?: number;
-  /** When this host first saw the bot. */
+  /** When this host first offered the tidy-up to the bot; no night before it is caught up. */
   offeredAt?: number;
-  runs: { startedAt: number; endedAt?: number; error?: string }[];
+  runs: ScheduleRun[];
+}
+export interface Setting {
+  on: boolean;
+  every: "night" | "week";
+  /** When it was last turned on. */
+  since?: number;
 }
 
 /** The last night's start at or before `now`: today's 3 AM, or yesterday's before it. */
 export function slotOf(now: number) {
   const d = new Date(now);
   d.setHours(HOURS.from, 0, 0, 0);
-  if (d.getTime() > now) d.setDate(d.getDate() - 1);
+  if (d.getTime() > now) {
+    d.setDate(d.getDate() - 1);
+    d.setHours(HOURS.from, 0, 0, 0);
+  }
   return d.getTime();
 }
 
 /** The bot's fixed start within the night, from its id: the same every night and on every host. */
 export const offsetOf = (botId: string) => createHash("sha256").update(botId).digest().readUInt32BE(0) % SPREAD_MS;
 
+/** Whether the night already had its run. A run the host's sleep cut short never uses it up. */
+function slotTaken(runs: ScheduleRun[], slot: number, now: number) {
+  const since = runs.filter((r) => r.startedAt >= slot);
+  if (since.some((r) => !r.asleep)) return true;
+  const cut = since.at(-1);
+  return cut !== undefined && now - (cut.endedAt ?? cut.startedAt) < ASLEEP_RETRY_MS;
+}
+
 /**
- * Due from the bot's start in the night until the next night, unless this night already ran (or is running),
- * found nothing new, or failed three times; a failure is retried after 30 minutes. A host asleep through the
- * night catches up on its first awake tick. A night that began before the bot was first seen here, or before
- * the tidy-up was last turned on, is not caught up.
+ * Due from the bot's start in the night until the next night, unless this night already ran or found
+ * nothing new; once a week, also unless one applied in the six nights before. A host asleep through the night
+ * catches up on its first awake tick, for a night the tidy-up was on for. Offered during tonight: the first run
+ * is the next night's.
  */
-export function due(state: Schedule, setting: { on: boolean; since?: number }, botId: string, now: number) {
-  if (!setting.on) return false;
-  const slot = slotOf(now);
-  const until = new Date(slot).setHours(HOURS.until, 0, 0, 0);
-  if (now < until && now < slot + offsetOf(botId)) return false;
-  if (Math.max(setting.since ?? 0, state.offeredAt ?? 0) > slot || (state.checkedAt ?? 0) >= slot) return false;
-  const runs = state.runs.filter((r) => r.startedAt >= slot);
-  if (runs.some((r) => !r.error) || runs.length >= TRIES_A_NIGHT) return false;
-  return now - (runs.at(-1)?.endedAt ?? 0) >= RETRY_MS;
+export function due(state: Schedule, setting: Setting, botId: string, now: number) {
+  const from = slotOf(now);
+  if (!setting.on || (state.offeredAt ?? 0) > from) return false;
+  const until = new Date(from).setHours(HOURS.until, 0, 0, 0);
+  const tonight = now < until;
+  const onSince = Math.max(setting.since ?? 0, state.offeredAt ?? 0);
+  if ((tonight && now < from + offsetOf(botId)) || slotTaken(state.runs, from, now) || (state.checkedAt ?? 0) >= from || (!tonight && onSince > from)) return false;
+  return setting.every === "night" || (state.through ?? 0) < from - 6 * DAY_MS;
+}
+
+/** Ended runs since it was last turned on that failed, back to the last success; sleep-cut runs don't count. */
+export function failuresInARow(runs: ScheduleRun[], since = 0) {
+  let failed = 0;
+  for (const r of runs.filter((x) => x.startedAt >= since).reverse()) {
+    if (r.endedAt === undefined || r.asleep) continue;
+    if (r.error === undefined) break;
+    failed++;
+  }
+  return failed;
 }

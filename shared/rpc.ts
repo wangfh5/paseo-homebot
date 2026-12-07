@@ -100,14 +100,21 @@ const tidySummary = z.object({
   filed: z.array(z.object({ topic: z.string(), count: z.number() })),
   /** Lines moved to memory/archive.md. */
   moved: z.number(),
+  /** Repeated lines merged into one. */
+  merged: z.number(),
   /** Secret-looking new lines left out. */
   dropped: z.number(),
 });
 export type TidySummary = z.infer<typeof tidySummary>;
 
+const every = z.enum(["night", "week"]);
+
 const tidyStatus = z.object({
   on: z.boolean(),
+  every,
   running: z.boolean(),
+  /** The failure that turned it off after too many in a row; null when on or turned off by the owner. */
+  turnedOff: z.string().nullable(),
   /** The last tidy-up that changed something. */
   last: tidySummary.nullable(),
   /** The last tidy-up that ended, changed or not. */
@@ -115,7 +122,9 @@ const tidyStatus = z.object({
     .object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() })
     .nullable(),
   /** Changes to MEMORY.md, newest first. */
-  history: z.array(z.object({ id: z.string(), at: z.number(), added: z.array(z.string()), removed: z.array(z.string()), undone: z.boolean() })),
+  history: z.array(
+    z.object({ id: z.string(), at: z.number(), by: z.enum(["tidy-up", "undo"]), added: z.array(z.string()), removed: z.array(z.string()), undone: z.boolean() }),
+  ),
 });
 export type TidyStatus = z.infer<typeof tidyStatus>;
 
@@ -124,7 +133,7 @@ export const tidyStatusRpc = defineRpc({ name: "bot.tidy.status", input: botRef,
 /** Starts a tidy-up now, even with no new chats; refused while one runs or a chat of the bot is working. */
 export const tidyNowRpc = defineRpc({ name: "bot.tidy.now", input: botRef, output: z.object({ accepted: z.literal(true) }) });
 
-/** Takes back one tidy-up's change to MEMORY.md; lines edited since stay as they are. */
+/** Takes back one change to MEMORY.md (Orca's Undo); lines edited since stay as they are. */
 export const tidyUndoRpc = defineRpc({
   name: "bot.tidy.undo",
   input: z.object({ botId: z.string(), rowId: z.string() }),
@@ -133,6 +142,6 @@ export const tidyUndoRpc = defineRpc({
 
 export const tidySetRpc = defineRpc({
   name: "bot.tidy.set",
-  input: z.object({ botId: z.string(), on: z.boolean() }),
+  input: z.object({ botId: z.string(), on: z.boolean().optional(), every: every.optional() }),
   output: z.object({ ok: z.literal(true) }),
 });

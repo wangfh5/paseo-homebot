@@ -41,7 +41,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(tidyStatusRpc, async ({ botId }, { paseo }) => tidyStatus(botId, await homeOf(paseo, botId)));
   server.handle(tidyNowRpc, async ({ botId }, { paseo }) => tidyNow(paseo, botId, await homeOf(paseo, botId)));
   server.handle(tidyUndoRpc, async ({ botId, rowId }, { paseo }) => tidyUndo(botId, await homeOf(paseo, botId), rowId));
-  server.handle(tidySetRpc, async ({ botId, on }, { paseo }) => setTidy(await homeOf(paseo, botId), on));
+  server.handle(tidySetRpc, async ({ botId, ...patch }, { paseo }) => setTidy(botId, await homeOf(paseo, botId), patch));
   const stopTidy = startTidyTimer();
   selfConnectSoon(() => true);
 

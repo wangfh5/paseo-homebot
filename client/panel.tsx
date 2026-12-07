@@ -114,6 +114,7 @@ function summaryLines(last: NonNullable<TidyStatus["last"]>) {
     ...last.replaced.map((t) => `− ${t} (replaced)`),
     ...last.filed.map((f) => `→ ${plural(f.count, "line")} filed to memory/${f.topic}.md`),
     ...(last.moved ? [`→ ${plural(last.moved, "line")} moved to memory/archive.md`] : []),
+    ...(last.merged ? [`${plural(last.merged, "repeated line")} merged`] : []),
     ...(last.dropped ? [`${plural(last.dropped, "secret-looking line")} left out`] : []),
   ];
 }
@@ -142,9 +143,10 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
               : run
                 ? `Last run ${when(run.at)}${run.by === "now" ? " (Tidy now)" : ""}: ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
                 : data.on
-                  ? "Runs each night from 3 AM when there are new chats."
+                  ? `Runs ${data.every === "week" ? "once a week" : "each night"} from 3 AM when there are new chats.`
                   : "Off"}
           </Text>
+          {data.turnedOff ? <Text style={styles.error}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
           {data.last ? (
             <View style={styles.row}>
               <Text style={styles.muted}>Last change, {when(data.last.at)}</Text>
@@ -160,8 +162,13 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
               <Text style={styles.buttonText}>{data.running ? "Tidying…" : "Tidy now"}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" disabled={set.isPending} onPress={() => set.mutate({ botId, on: !data.on })} style={styles.button}>
-              <Text style={styles.buttonText}>{data.on ? "Turn nightly off" : "Turn nightly on"}</Text>
+              <Text style={styles.buttonText}>{data.on ? "Turn off" : "Turn on"}</Text>
             </Pressable>
+            {data.on ? (
+              <Pressable accessibilityRole="button" disabled={set.isPending} onPress={() => set.mutate({ botId, every: data.every === "week" ? "night" : "week" })} style={styles.button}>
+                <Text style={styles.buttonText}>{data.every === "week" ? "Every night" : "Once a week"}</Text>
+              </Pressable>
+            ) : null}
             {data.history.length ? (
               <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={styles.button}>
                 <Text style={styles.buttonText}>{open ? "Hide history" : "History"}</Text>
@@ -172,7 +179,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
             ? data.history.map((row) => (
                 <View key={row.id} style={styles.row}>
                   <Text style={styles.muted}>
-                    {when(row.at)} · +{row.added.length} −{row.removed.length}
+                    {when(row.at)} · {row.by === "undo" ? "Undo" : "Tidy-up"} · +{row.added.length} −{row.removed.length}
                     {row.undone ? " · undone" : ""}
                   </Text>
                   {row.added.map((l, i) => (

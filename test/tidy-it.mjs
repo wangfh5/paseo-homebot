@@ -57,6 +57,13 @@ One line per fact, newest first. Longer notes go in memory/<topic>.md.
 - 2026-12-01 The weekly report goes out on Mondays.
 - 2026-11-30 Owner's main editor is Vim.
 - 2026-11-29 Owner lives in Kyoto.
+- 2026-11-28 Owner prefers short replies.
+- 2026-11-27 Owner's lab group meets on Thursdays.
+- 2026-11-26 Owner drinks green tea, not coffee.
+- 2026-11-25 Owner's thesis topic is quantum Monte Carlo.
+- 2026-11-24 Owner uses Zotero for papers.
+- 2026-11-23 Owner's laptop is a MacBook Air.
+- 2026-11-22 Owner wants papers summarised in Chinese.
 - [Hosts](hosts.md) — Mac mini and Ubuntu
 `;
 // A Slack frame as homebot-channels sends it: the thread context is not the owner's.
@@ -83,6 +90,8 @@ try {
     home = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home;
     const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
     writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, model: MODEL } }, null, 2));
+    const seeded = readFileSync(`${home}/memory/MEMORY.md`, "utf8");
+    assert(seeded === "# Memory\n\nOne line per fact, newest first. Longer notes go in memory/<topic>.md.\n", `new bot's MEMORY.md: ${JSON.stringify(seeded)}`);
     writeFileSync(`${home}/memory/MEMORY.md`, SEED);
     await rpc("bot.new-main", { botId: bot.botId, flush: false });
     const main = await until("the new main", async () => {
@@ -120,11 +129,17 @@ try {
     }, 11 * 60_000);
     console.log("   lastRun:", JSON.stringify(s.lastRun), "\n   last:", JSON.stringify(s.last));
     console.log(memory().replace(/^/gm, "   | "));
-    // The run's own agent: background, archived, labelled, no tool calls; its prompt holds what it read.
+    // The run's own conversation: in the home, background, archived, labelled, not a bot chat, no tool calls.
     const { entries } = await paseo.agents.list({ filter: { includeArchived: true, includeBackground: true }, page: { limit: 200 } });
     tidyAgent = entries.map((e) => e.agent).find((a) => a.labels?.["homebot.tidy"] === bot.botId);
     assert(tidyAgent, `no tidy-up agent among ${entries.length}: ${JSON.stringify(entries.map((e) => [e.agent.title, e.agent.labels]))}`);
     assert(tidyAgent.archivedAt, "the tidy-up agent was not archived");
+    assert(!tidyAgent.metadata?.homebot && tidyAgent.metadata?.homebotTidy === bot.botId, `tidy-up stamped as a bot chat: ${JSON.stringify(tidyAgent.metadata)}`);
+    assert(tidyAgent.cwd === home, `tidy-up not in the home: ${tidyAgent.cwd}`);
+    if (tidyAgent.workspaceId !== bot.workspaceId) {
+      const ws = await paseo.workspaces.ref(tidyAgent.workspaceId).refresh().catch(() => null);
+      assert(!ws || ws.archivingAt, `the tidy-up's own workspace was left: ${JSON.stringify(ws && { background: ws.background, archivingAt: ws.archivingAt })}`);
+    }
     const timeline = (await paseo.agents.ref(tidyAgent.id).timeline.refetch({ direction: "tail", limit: 200 })).entries;
     const prompt = timeline.find((e) => e.item.type === "user_message")?.item.text ?? "";
     assert(prompt.includes("Osaka") && prompt.includes("Fridays"), "the owner's lines are missing from the prompt");
@@ -141,32 +156,35 @@ try {
     assert(state.through >= state.runs.at(-1).startedAt && state.firstFrom === undefined, `watermark: ${JSON.stringify(state)}`);
   });
 
-  await check("T3 Undo takes back the change, keeping a line edited since", async () => {
+  await check("T3 Undo (Orca's): an edited line stays, the rest of the change comes out, and the old lines stay out", async () => {
     const s = await status();
     const row = s.history[0];
     const added = row.added.find((l) => /Osaka/.test(l)) ?? row.added[0];
-    const other = row.added.find((l) => l !== added);
+    const others = row.added.filter((l) => l !== added);
     assert(added, "no added line to edit");
     const edited = `${added} (edited by the owner)`;
     writeFileSync(`${home}/memory/MEMORY.md`, memory().replace(added, edited));
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id });
     const mem = memory();
     assert(mem.includes(edited), "Undo dropped the owner's edit");
-    if (other) assert(!mem.includes(other), "Undo left a line the tidy-up added");
-    for (const l of row.removed) assert(mem.includes(l), `Undo did not put back: ${l}`);
-    assert((await status()).history[0].undone, "row not marked undone");
+    for (const l of others) assert(!mem.includes(l), `Undo left a line the tidy-up added: ${l}`);
+    for (const l of row.removed) assert(!mem.includes(l), `superseded old words came back: ${l}`);
+    const after = await status();
+    assert(after.history[0].by === "undo" && after.history.find((r) => r.id === row.id)?.undone, `history: ${JSON.stringify(after.history)}`);
     let again = "";
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id }).catch((e) => (again = String(e.message ?? e)));
     assert(/Already undone/.test(again), "a second Undo was not refused");
   });
 
-  await check("T4 the nightly switch is kept in homebot.json", async () => {
+  await check("T4 the switch and the cadence are kept in homebot.json", async () => {
     await rpc("bot.tidy.set", { botId: bot.botId, on: false });
     assert(JSON.parse(readFileSync(`${home}/homebot.json`, "utf8")).tidyUp?.on === false, "off not saved");
     assert(!(await status()).on, "status still on");
     await rpc("bot.tidy.set", { botId: bot.botId, on: true });
+    await rpc("bot.tidy.set", { botId: bot.botId, every: "week" });
     const t = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8")).tidyUp;
-    assert(t?.on === true && typeof t.since === "number", `on not saved: ${JSON.stringify(t)}`);
+    assert(t?.on === true && t.every === "week" && typeof t.since === "number", `not saved: ${JSON.stringify(t)}`);
+    assert((await status()).every === "week", "status not weekly");
   });
   await check("T5 the nightly timer runs on the plugin's own handle and records when it first saw the bot", async () => {
     const state = await until("offeredAt", () => {
