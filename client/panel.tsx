@@ -9,52 +9,84 @@ import {
   useWorkspace,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
+import {
+  Icon,
+  Modal,
+  ScrollView,
+  SettingsAction,
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+  SettingsSwitch,
+} from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { type TidyStatus, botMetaOf, botNewMainRpc, botRetireRpc, tidyNowRpc, tidySetRpc, tidyStatusRpc, tidyUndoRpc } from "../shared/rpc";
 
-const ROLES = ["main", "side"] as const;
-
+/** Styles only for the few rows the settings kit has no component for: tappable list rows and change lines. */
 function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
   const c = theme.colors;
   return {
     root: { flex: 1, backgroundColor: c.surface0 },
-    // The panel lives in the narrow right-hand Explorer, so everything stacks in one column.
-    body: { padding: compact ? 12 : 16, gap: 16 },
-    column: { gap: 8 },
-    heading: { color: c.foreground, fontSize: 16, fontWeight: "600" as const },
-    label: { color: c.foregroundMuted, fontSize: 12, marginTop: 8 },
-    text: { color: c.foreground, fontSize: 14 },
-    muted: { color: c.foregroundMuted, fontSize: 13 },
-    row: { paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: c.surface1 },
-    button: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, backgroundColor: c.accent, alignSelf: "flex-start" as const },
-    buttonText: { color: c.accentForeground, fontSize: 14 },
-    danger: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: c.statusDanger, alignSelf: "flex-start" as const },
-    dangerText: { color: c.statusDanger, fontSize: 14 },
-    error: { color: c.statusDanger, fontSize: 13 },
+    body: { padding: compact ? 12 : 16 },
+    row: { flexDirection: "row" as const, alignItems: "center" as const, gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+    rowBody: { flex: 1, minWidth: 0, gap: 2 },
+    stack: { paddingHorizontal: 16, paddingVertical: 12, gap: 6 },
+    line: { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 },
+    title: { color: c.foreground, fontSize: 14 },
+    hint: { color: c.foregroundMuted, fontSize: 12 },
+    error: { color: c.statusDanger, fontSize: 12 },
+    muted: c.foregroundMuted,
+    trailing: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 },
+    danger: { color: c.statusDanger, fontSize: 14 },
   };
 }
-type MakeStyles = typeof makeStyles;
-type Styles = ReturnType<MakeStyles>;
+type Styles = ReturnType<typeof makeStyles>;
 
-function AgentRow({ agentRef, styles, open }: { agentRef: AgentRef; styles: Styles; open?: (id: string) => void }) {
-  const agent = useAgent(agentRef, (a) => ({ title: a.title ?? a.id, status: a.status, provider: a.provider }));
-  if (!agent) return null;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function ago(at: number | string) {
+  const t = typeof at === "number" ? at : Date.parse(at);
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 172800) return "yesterday";
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** A quiet text action for a section header. */
+function HeaderAction({ icon, label, onPress, disabled, styles }: { icon: string; label: string; onPress: () => void; disabled?: boolean; styles: Styles }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${agent.title}`}
-      disabled={!open}
-      onPress={() => open?.(agentRef.id)}
-      style={styles.row}
-    >
-      <Text style={styles.text}>{agent.title}</Text>
-      <Text style={styles.muted}>
-        {agent.provider} · {agent.status}
-      </Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.trailing, disabled && { opacity: 0.5 }]}>
+      <Icon name={icon} size={14} color={styles.muted} />
+      <Text style={styles.hint}>{label}</Text>
     </Pressable>
   );
+}
+
+/** A tappable list row inside a SettingsCard: title, muted hint, chevron. */
+function LinkRow({ title, hint, onPress, styles }: { title: string; hint?: string; onPress?: () => void; styles: Styles }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${title}`} disabled={!onPress} onPress={onPress} style={styles.row}>
+      <View style={styles.rowBody}>
+        <Text numberOfLines={1} style={styles.title}>
+          {title}
+        </Text>
+        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      </View>
+      {onPress ? <Icon name="ChevronRight" size={16} color={styles.muted} /> : null}
+    </Pressable>
+  );
+}
+
+function AgentRow({ agentRef, role, styles, open }: { agentRef: AgentRef; role: string; styles: Styles; open?: (id: string) => void }) {
+  const agent = useAgent(agentRef, (a) => ({ title: a.title ?? a.id, status: a.status }));
+  if (!agent) return null;
+  return <LinkRow title={agent.title} hint={`${role} · ${cap(agent.status)}`} styles={styles} onPress={open && (() => open(agentRef.id))} />;
 }
 
 const RUNS = 5;
@@ -81,42 +113,48 @@ function RecentRuns({ botId, styles, open }: { botId: string; styles: Styles; op
     refetchInterval: 15_000,
   });
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={styles.label}>Recent scheduled runs</Text>
-      {runs.data?.length ? (
-        runs.data.map((a) => (
-          <Pressable
-            key={a.id}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${a.title ?? a.id}`}
-            disabled={!open}
-            onPress={() => open?.(a.id)}
-            style={styles.row}
-          >
-            <Text style={styles.text}>{a.title ?? a.id}</Text>
-            <Text style={styles.muted}>
-              {new Date(a.createdAt).toLocaleString()} · {a.archivedAt ? "archived" : a.status}
-            </Text>
-          </Pressable>
-        ))
-      ) : (
-        <Text style={styles.muted}>{runs.error ? String(runs.error.message) : "None yet"}</Text>
-      )}
-    </View>
+    <SettingsSection title="Scheduled runs">
+      <SettingsCard>
+        {runs.data?.length ? (
+          runs.data.map((a) => (
+            <LinkRow
+              key={a.id}
+              title={a.title ?? a.id}
+              hint={a.archivedAt ? ago(a.createdAt) : `${ago(a.createdAt)} · ${cap(a.status)}`}
+              styles={styles}
+              onPress={open && (() => open(a.id))}
+            />
+          ))
+        ) : (
+          <View style={styles.stack}>
+            <Text style={runs.error ? styles.error : styles.hint}>{runs.error ? String(runs.error.message) : "None yet"}</Text>
+          </View>
+        )}
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function summaryLines(last: NonNullable<TidyStatus["last"]>) {
+function summaryLines(last: NonNullable<TidyStatus["last"]>): [string, string][] {
   return [
-    ...last.learned.map((t) => `+ ${t}`),
-    ...last.replaced.map((t) => `− ${t} (replaced)`),
-    ...last.filed.map((f) => `→ ${plural(f.count, "line")} filed to memory/${f.topic}.md`),
-    ...(last.moved ? [`→ ${plural(last.moved, "line")} moved to memory/archive.md`] : []),
-    ...(last.merged ? [`${plural(last.merged, "repeated line")} merged`] : []),
-    ...(last.dropped ? [`${plural(last.dropped, "secret-looking line")} left out`] : []),
+    ...last.learned.map((t): [string, string] => ["Plus", t]),
+    ...last.replaced.map((t): [string, string] => ["Minus", `${t} (replaced)`]),
+    ...last.filed.map((f): [string, string] => ["ArrowRight", `${plural(f.count, "line")} filed to memory/${f.topic}.md`]),
+    ...(last.moved ? [["ArrowRight", `${plural(last.moved, "line")} moved to memory/archive.md`] as [string, string]] : []),
+    ...(last.merged ? [["Merge", `${plural(last.merged, "repeated line")} merged`] as [string, string]] : []),
+    ...(last.dropped ? [["EyeOff", `${plural(last.dropped, "secret-looking line")} left out`] as [string, string]] : []),
   ];
+}
+
+function Line({ icon, text, styles }: { icon: string; text: string; styles: Styles }) {
+  return (
+    <View style={styles.line}>
+      <View style={{ paddingTop: 2 }}>
+        <Icon name={icon} size={14} color={styles.muted} />
+      </View>
+      <Text style={[styles.title, { flex: 1 }]}>{text}</Text>
+    </View>
+  );
 }
 
 /** Nightly memory tidy-up: its switch, Tidy now, what the last one changed, and Undo for each change. */
@@ -127,83 +165,82 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const now = useMutation({ mutationFn: useRpc(tidyNowRpc), onSettled: refetch });
   const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
   const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
-  const [open, setOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const data = query.data;
   const error = query.error ?? now.error ?? set.error ?? undo.error;
   const run = data?.lastRun;
-  const when = (at: number) => new Date(at).toLocaleString();
+  const runText = data?.running
+    ? "Tidying now…"
+    : run
+      ? `${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
+      : "Not run yet";
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={styles.label}>Memory tidy-up</Text>
+    <SettingsSection
+      title="Memory tidy-up"
+      trailing={data ? <HeaderAction icon="Sparkles" label={data.running ? "Tidying…" : "Tidy now"} disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} styles={styles} /> : null}
+    >
       {data ? (
-        <>
-          <Text style={styles.muted}>
-            {data.running
-              ? "Tidying now…"
-              : run
-                ? `Last run ${when(run.at)}${run.by === "now" ? " (Tidy now)" : ""}: ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
-                : data.on
-                  ? `Runs ${data.every === "week" ? "once a week" : "each night"} from 3 AM when there are new chats.`
-                  : "Off"}
-          </Text>
-          {data.turnedOff ? <Text style={styles.error}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
+        <SettingsCard>
+          <SettingsSwitch
+            label="Tidy up automatically"
+            hint={data.on ? "From 3 AM, when there are new chats" : "Off"}
+            error={data.turnedOff ? `Turned off after repeated failures: ${data.turnedOff}` : null}
+            value={data.on}
+            disabled={set.isPending}
+            onValueChange={(on) => set.mutate({ botId, on })}
+          />
+          {data.on ? (
+            <SettingsSwitch
+              label="Once a week"
+              hint="Instead of each night"
+              value={data.every === "week"}
+              disabled={set.isPending}
+              onValueChange={(weekly) => set.mutate({ botId, every: weekly ? "week" : "night" })}
+            />
+          ) : null}
+          <SettingsRow label="Last run" hint={runText} />
           {data.last ? (
-            <View style={styles.row}>
-              <Text style={styles.muted}>Last change, {when(data.last.at)}</Text>
-              {summaryLines(data.last).map((line, i) => (
-                <Text key={i} style={styles.text}>
-                  {line}
-                </Text>
+            <View style={styles.stack}>
+              <Text style={styles.hint}>Last change, {ago(data.last.at)}</Text>
+              {summaryLines(data.last).map(([icon, text], i) => (
+                <Line key={i} icon={icon} text={text} styles={styles} />
               ))}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            <Pressable accessibilityRole="button" disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} style={styles.button}>
-              <Text style={styles.buttonText}>{data.running ? "Tidying…" : "Tidy now"}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" disabled={set.isPending} onPress={() => set.mutate({ botId, on: !data.on })} style={styles.button}>
-              <Text style={styles.buttonText}>{data.on ? "Turn off" : "Turn on"}</Text>
-            </Pressable>
-            {data.on ? (
-              <Pressable accessibilityRole="button" disabled={set.isPending} onPress={() => set.mutate({ botId, every: data.every === "week" ? "night" : "week" })} style={styles.button}>
-                <Text style={styles.buttonText}>{data.every === "week" ? "Every night" : "Once a week"}</Text>
-              </Pressable>
-            ) : null}
-            {data.history.length ? (
-              <Pressable accessibilityRole="button" onPress={() => setOpen(!open)} style={styles.button}>
-                <Text style={styles.buttonText}>{open ? "Hide history" : "History"}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {open
-            ? data.history.map((row) => (
-                <View key={row.id} style={styles.row}>
-                  <Text style={styles.muted}>
-                    {when(row.at)} · {row.by === "undo" ? "Undo" : "Tidy-up"} · +{row.added.length} −{row.removed.length}
-                    {row.undone ? " · undone" : ""}
-                  </Text>
+          {data.history.length ? <LinkRow title="History" hint={plural(data.history.length, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
+        </SettingsCard>
+      ) : null}
+      {error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(error.message ?? error)}</Text> : null}
+      <Modal title="Memory history" icon={<Icon name="History" size={16} color={styles.title.color} />} open={historyOpen} onOpenChange={setHistoryOpen}>
+        <Modal.Content>
+          {data?.history.map((row) => (
+            <SettingsCard key={row.id}>
+              {row.undone ? (
+                <SettingsRow label={row.by === "undo" ? "Undo" : "Tidy-up"} hint={`${ago(row.at)} · undone`} />
+              ) : (
+                <SettingsAction
+                  label={row.by === "undo" ? "Undo" : "Tidy-up"}
+                  hint={`${ago(row.at)} · +${row.added.length} −${row.removed.length}`}
+                  actionLabel="Undo"
+                  disabled={undo.isPending || data.running}
+                  onPress={() => undo.mutate({ botId, rowId: row.id })}
+                />
+              )}
+              {row.added.length || row.removed.length ? (
+                <View style={styles.stack}>
                   {row.added.map((l, i) => (
-                    <Text key={`a${i}`} style={styles.text}>
-                      + {l}
-                    </Text>
+                    <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
                   ))}
                   {row.removed.map((l, i) => (
-                    <Text key={`r${i}`} style={styles.muted}>
-                      − {l}
-                    </Text>
+                    <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} styles={styles} />
                   ))}
-                  {row.undone ? null : (
-                    <Pressable accessibilityRole="button" disabled={undo.isPending || data.running} onPress={() => undo.mutate({ botId, rowId: row.id })} style={[styles.danger, { marginTop: 6 }]}>
-                      <Text style={styles.dangerText}>Undo</Text>
-                    </Pressable>
-                  )}
                 </View>
-              ))
-            : null}
-        </>
-      ) : null}
-      {error ? <Text style={styles.error}>{String(error.message ?? error)}</Text> : null}
-    </View>
+              ) : null}
+            </SettingsCard>
+          ))}
+        </Modal.Content>
+      </Modal>
+    </SettingsSection>
   );
 }
 
@@ -234,61 +271,63 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
 
   if (!hb) {
     return (
-      <View style={[styles.root, { padding: 24 }]}>
-        <Text style={styles.muted}>This workspace is not a bot.</Text>
+      <View style={[styles.root, { padding: 24, alignItems: "center", gap: 8 }]}>
+        <Icon name="Bot" size={20} color={styles.muted} />
+        <Text style={styles.hint}>This workspace is not a bot.</Text>
       </View>
     );
   }
 
-  const error = newMain.error ?? retire.error;
+  const main = groups.find((g) => g.key === "main")?.items ?? [];
+  const side = groups.find((g) => g.key === "side")?.items ?? [];
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.body}>
-      <View style={styles.column}>
-        {ROLES.map((role) => {
-          const group = groups.find((g) => g.key === role);
-          if (role !== "main" && !group?.items.length) return null;
-          return (
-            <View key={role} style={{ gap: 6 }}>
-              <Text style={styles.label}>{role}</Text>
-              {group?.items.length ? (
-                group.items.map((ref) => <AgentRow key={ref.key} agentRef={ref} styles={styles} open={open} />)
-              ) : (
-                <Text style={styles.muted}>No main chat</Text>
-              )}
+      <SettingsSection
+        title="Chats"
+        trailing={<HeaderAction icon="Plus" label="New main chat" disabled={newMain.isPending} onPress={() => newMain.mutate({ botId })} styles={styles} />}
+      >
+        <SettingsCard>
+          {main.length ? (
+            main.map((ref) => <AgentRow key={ref.key} agentRef={ref} role="Main" styles={styles} open={open} />)
+          ) : (
+            <View style={styles.stack}>
+              <Text style={styles.hint}>No main chat</Text>
             </View>
-          );
-        })}
-        <RecentRuns botId={botId} styles={styles} open={open} />
-        <MemoryTidy botId={botId} styles={styles} />
-      </View>
-      <View style={styles.column}>
-        <Text style={styles.label}>Home</Text>
-        <Text selectable style={styles.text}>
-          {hb.home}
-        </Text>
-        <Text style={styles.label}>Actions</Text>
-        <Pressable
-          accessibilityRole="button"
-          disabled={newMain.isPending}
-          onPress={() => newMain.mutate({ botId })}
-          style={styles.button}
-        >
-          <Text style={styles.buttonText}>New main chat</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={openSlack} style={styles.button}>
-          <Text style={styles.buttonText}>Slack…</Text>
-        </Pressable>
-        {slackError ? <Text style={styles.error}>{slackError}</Text> : null}
+          )}
+          {side.map((ref) => (
+            <AgentRow key={ref.key} agentRef={ref} role="Side" styles={styles} open={open} />
+          ))}
+        </SettingsCard>
+        {newMain.error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(newMain.error.message ?? newMain.error)}</Text> : null}
+      </SettingsSection>
+      <RecentRuns botId={botId} styles={styles} open={open} />
+      <MemoryTidy botId={botId} styles={styles} />
+      <SettingsSection title="Bot">
+        <SettingsCard>
+          <View style={styles.stack}>
+            <Text style={styles.title}>Home</Text>
+            <Text selectable style={styles.hint}>
+              {hb.home}
+            </Text>
+          </View>
+          <SettingsAction label="Slack" hint="The bot's Slack channel tab" error={slackError || null} actionLabel="Open" onPress={openSlack} />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsCard>
         <Pressable
           accessibilityRole="button"
           disabled={retire.isPending}
           onPress={() => (confirmRetire ? retire.mutate({ botId }) : setConfirmRetire(true))}
-          style={styles.danger}
+          style={styles.row}
         >
-          <Text style={styles.dangerText}>{confirmRetire ? "Tap again to retire this bot" : "Retire bot"}</Text>
+          <View style={styles.rowBody}>
+            <Text style={styles.danger}>{confirmRetire ? "Tap again to retire this bot" : "Retire bot"}</Text>
+            <Text style={retire.error ? styles.error : styles.hint}>
+              {retire.error ? String(retire.error.message ?? retire.error) : "Archives the workspace. The folder stays."}
+            </Text>
+          </View>
         </Pressable>
-        {error ? <Text style={styles.error}>{String(error.message ?? error)}</Text> : null}
-      </View>
+      </SettingsCard>
     </ScrollView>
   );
 }
