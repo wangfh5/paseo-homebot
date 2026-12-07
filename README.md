@@ -2,6 +2,8 @@
 
 A thin [Paseo](https://paseo.sh) plugin (id `homebot`) for persistent personal bots: a bot is a folder plus a Paseo workspace (label `bot`) with one main Claude chat, listed in a Bots section at the top of the sidebar. Claude Code supplies soul, memory and skills from the folder; Paseo supplies chats, history, workers and schedules. [OVERVIEW.md](OVERVIEW.md) describes what it does; the design is in [docs/DESIGN.md](docs/DESIGN.md). To talk to your bots from Slack, add [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels).
 
+![Bots sidebar and Bot workspace panel](assets/bot-workspace.png)
+
 ## Install
 
 Requires Paseo 0.19.1 or later with the Claude provider (Claude Code signed in on the host). Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
