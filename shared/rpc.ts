@@ -102,6 +102,8 @@ const tidySummary = z.object({
   moved: z.number(),
   /** Repeated lines merged into one. */
   merged: z.number(),
+  /** Lines in use again, given today's date and moved up (absent in runs before it existed). */
+  refreshed: z.number().optional(),
   /** Secret-looking new lines left out. */
   dropped: z.number(),
 });

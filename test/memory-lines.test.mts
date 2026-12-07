@@ -1,7 +1,7 @@
 // node --test test/memory-lines.test.mts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply, changeFor, checkDraft, diff, fileLines, parseDraft, undoChange, withLines } from "../server/memory-lines.ts";
+import { apply, changeFor, checkDraft, diff, fileLines, parseDraft, summaryOf, undoChange, withLines } from "../server/memory-lines.ts";
 
 const MEMORY = `# Memory
 
@@ -108,4 +108,34 @@ test("Undo (Orca's): takes out the lines still as written and puts back what it 
   assert.equal(undone, edited);
   // A later change touched the line: it is left alone too.
   assert.equal(apply(after, undoChange(change, after, new Set(["Owner moved to Tokyo."]))), after);
+});
+
+test("a line in use again takes today's date and moves up: not archived, not counted as taken out", () => {
+  // Release steps were used again tonight; the owner's undated link line can't be redated; an older date is ignored.
+  const index = `# Memory
+
+One line per fact, newest first. Longer notes go in memory/<topic>.md.
+- 2026-12-07 Release steps: build, tag, push.
+- 2026-12-05 Owner prefers short replies.
+- 2026-11-01 The weekly report goes out on Mondays. · from: another agent
+- 2026-12-02 Release lesson: run the tests before tagging.
+- 2026-12-07 [Paseo hosts](paseo-hosts.md) — Mac mini and Ubuntu
+`;
+  const checked = checkDraft(MEMORY, draft(index));
+  assert.ok("plan" in checked, JSON.stringify(checked));
+  assert.deepEqual([...checked.plan.redated], ["Release steps: build, tag, push."]);
+  const asked = changeFor(checked.plan, MEMORY);
+  assert.ok(!("refused" in asked));
+  const next = apply(MEMORY, asked);
+  assert.equal(
+    next,
+    MEMORY.replace("- 2026-12-03 Release steps: build, tag, push.\n", "").replace("- 2026-12-05", "- 2026-12-07 Release steps: build, tag, push.\n- 2026-12-05"),
+  );
+  const made = diff(MEMORY, next);
+  assert.equal(fileLines(checked.plan, made.removed, "2026-12-07").size, 0);
+  const summary = summaryOf(checked.plan, asked, made, new Map());
+  assert.deepEqual([summary.learned, summary.moved, summary.merged, summary.refreshed], [[], 0, 0, 1]);
+  // Redating every fact is within the cap on lines taken out.
+  const all = MEMORY.replace(/- 2026-12-0\d/g, "- 2026-12-07");
+  assert.ok("plan" in checkDraft(MEMORY, draft(all)));
 });

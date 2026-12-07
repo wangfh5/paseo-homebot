@@ -179,6 +179,7 @@ function summaryLines(last: NonNullable<TidyStatus["last"]>): Change[] {
     ...last.replaced.map((t): Change => ["Minus", t, true]),
     ...last.filed.map((f): [string, string] => ["ArrowRight", `${plural(f.count, "line")} filed to memory/${f.topic}.md`]),
     ...(last.moved ? [["ArrowRight", `${plural(last.moved, "line")} moved to memory/archive.md`] as [string, string]] : []),
+    ...(last.refreshed ? [["ArrowUp", `${plural(last.refreshed, "line")} in use, moved up`] as [string, string]] : []),
     ...(last.merged ? [["Merge", `${plural(last.merged, "repeated line")} merged`] as [string, string]] : []),
     ...(last.dropped ? [["EyeOff", `${plural(last.dropped, "secret-looking line")} left out`] as [string, string]] : []),
   ];

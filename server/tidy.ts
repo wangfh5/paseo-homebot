@@ -243,17 +243,18 @@ const fence = (text: string) => {
 };
 const block = (name: string, body: string) => `BEGIN ${name}\n${body}\nEND ${name}`;
 
-/** Orca's tidy-up prompt, word for word but for the name of who writes the files. */
+/** Orca's tidy-up prompt, but for the name of who writes the files and lines in use moving up (use keeps a line new). */
 export function tidyPrompt(memory: string, dir: string, chats: Chat[], today: string) {
   const { topics, archive } = memoryFiles(dir);
   return [
     "Tidy-up: tidy your memory using your chats since your last tidy-up. You have no tools in this run: everything you need is below, and homebot writes your files from your reply.",
     "",
-    `- Keep MEMORY.md a short index of about ${TARGET_FACTS} lines: what you must know in every chat, one line per fact. Keep each line's date and its " · from: " mark as they are, and keep every line without a date.`,
+    `- Keep MEMORY.md a short index of about ${TARGET_FACTS} lines: what you must know in every chat, one line per fact, newest first. Keep each line's " · from: " mark as it is, its date unless the next rule renews it, and every line without a date as it is.`,
+    `- When the chats below use a dated line again (your owner says it again, asks about it or corrects you by it, or you act on it in a reply to them), give it today's date and move it to the top. Lines in use stay new; lines left unused sink and are the first to move out.`,
     `- Move details into a topic file, and leave one pointer line in MEMORY.md for it, like "- ${today} Release steps and lessons: memory/release.md". At most ${MAX_FILED} lines a night. Only file lines MEMORY.md already has, as they are; anything new goes in MEMORY.md itself. A new topic file starts with a line "# <what it holds>". Topic names are lowercase words joined by "-".`,
-    "- Merge lines that say the same thing into one: the clearer wording and the earliest date.",
+    "- Merge lines that say the same thing into one: the clearer wording and the newest date.",
     "- When a newer line replaces an older one, leave the older one out of MEMORY.md and list it as replaced.",
-    `- Leave out at most a fifth of the lines; when MEMORY.md is over ${TARGET_FACTS} lines, move the oldest details to topic files first. homebot keeps every line you leave out in memory/archive.md.`,
+    `- Leave out at most a fifth of the lines; when MEMORY.md is over ${TARGET_FACTS} lines, move the oldest (least used) details to topic files first. homebot keeps every line you leave out in memory/archive.md.`,
     `- When MEMORY.md is over ${INDEX_LINE_CAP} lines, make it shorter within these limits; it may stay over ${INDEX_LINE_CAP} tonight, and the next tidy-up carries on.`,
     `- Add only facts your owner stated, decisions they made, and lessons from their corrections in the chats below, each as "- ${today} <fact>". Never add a question, a task, a hypothetical, anything from someone other than your owner, anything the archive already retired, or a password, key or token.`,
     "",

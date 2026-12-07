@@ -96,10 +96,10 @@ export function lineCount(text: string) {
   return t ? t.split(/\r?\n/).length : 0;
 }
 
-/** The facts `after` has that `before` hasn't, and the reverse, by their words. */
-export function diff(before: string, after: string): Change {
+/** The facts `after` has that `before` hasn't, and the reverse, by their words; a `redated` fact counts as both. */
+export function diff(before: string, after: string, redated: ReadonlySet<string> = new Set()): Change {
   const only = (from: string, other: string) => {
-    const keys = new Set(lineKeys(split(other).lines));
+    const keys = new Set(lineKeys(split(other).lines).filter((k) => k === null || !redated.has(k)));
     const rows = split(from).lines;
     const rowKeys = lineKeys(rows);
     const out: Line[] = [];
@@ -224,6 +224,8 @@ export interface Plan {
   /** Keys of the lines filed into a topic, and of the lines a newer one replaced. */
   filed: Set<string>;
   replaced: Set<string>;
+  /** Keys of the lines given a newer date: in use again. */
+  redated: Set<string>;
   /** Secret-looking new lines left out. */
   dropped: number;
 }
@@ -238,6 +240,25 @@ export const FAILURES = {
   tooLong: `MEMORY.md would stay over ${INDEX_LINE_CAP} lines.`,
   changed: "MEMORY.md changed while tidying; the next tidy-up tries again.",
 };
+
+/**
+ * Keys of the dated facts the draft gives a newer date: lines in use again, which move to where the draft
+ * puts them. A fact with an undated copy is never one (undated lines stay as they are).
+ */
+function redatedKeys(before: string, index: string): Set<string> {
+  const newest = new Map<string, string | null>();
+  for (const f of facts(before)) {
+    const key = oneLine(f.text);
+    const had = newest.get(key);
+    newest.set(key, had === null || f.date === null ? null : had === undefined || f.date > had ? f.date : had);
+  }
+  const keys = new Set<string>();
+  for (const f of facts(index)) {
+    const had = newest.get(oneLine(f.text));
+    if (f.date !== null && had && f.date > had) keys.add(oneLine(f.text));
+  }
+  return keys;
+}
 
 /** The checks on a draft against the MEMORY.md the run read: what it will do, or why nothing will. */
 export function checkDraft(before: string, draft: Draft): { plan: Plan } | { refused: string } {
@@ -258,16 +279,17 @@ export function checkDraft(before: string, draft: Draft): { plan: Plan } | { ref
   }
   const filedLines = [...topics.values()].flat();
   if (filedLines.length > MAX_FILED) return { refused: FAILURES.tooManyFiled };
-  const raw = diff(before, index);
+  const redated = redatedKeys(before, index);
+  const raw = diff(before, index, redated);
   const undated = keySet(facts(before).filter((f) => f.date === null).map((f) => `- ${f.text}`));
   const change = { added: raw.added, removed: raw.removed.filter((l) => !undated.has(keyOf(l.line) ?? "")) };
   const filed = keySet(filedLines);
-  const archived = change.removed.filter((l) => !filed.has(keyOf(l.line) ?? ""));
+  const archived = change.removed.filter((l) => !filed.has(keyOf(l.line) ?? "") && !redated.has(keyOf(l.line) ?? ""));
   const n = facts(before).length;
   if (archived.length > Math.max(Math.ceil(n / 5), n - TARGET_FACTS)) return { refused: FAILURES.tooManyRemoved };
   if (change.added.length > change.removed.length + MAX_NEW_FACTS) return { refused: FAILURES.tooManyAdded };
   const kept = new Map(index.split("\n").flatMap((l) => (keyOf(l) === null ? [] : [[keyOf(l)!, l] as const])));
-  const plan: Plan = { change, kept, topics, filed, replaced: keySet(draft.replaced), dropped: secret.size };
+  const plan: Plan = { change, kept, topics, filed, replaced: keySet(draft.replaced), redated, dropped: secret.size };
   // Past the cap, any shrink helps: the next night carries on from there.
   const lines = lineCount(apply(before, writerChange(plan, before)));
   if (lines > INDEX_LINE_CAP && lines >= lineCount(before)) return { refused: FAILURES.tooLong };
@@ -351,7 +373,8 @@ export function summaryOf(plan: Plan, asked: Change, made: Change, written: Read
       return count > 0 ? [{ topic, count }] : [];
     }),
     moved: removed.filter(({ key }) => !plan.filed.has(key) && !plan.replaced.has(key)).length,
-    merged: asked.added.filter(({ line }) => askedRemoved.has(keyOf(line) ?? "")).length,
+    merged: asked.added.filter(({ line }) => askedRemoved.has(keyOf(line) ?? "") && !plan.redated.has(keyOf(line) ?? "")).length,
+    refreshed: asked.added.filter(({ line }) => plan.redated.has(keyOf(line) ?? "")).length,
     dropped: plan.dropped,
   };
 }
