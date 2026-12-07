@@ -35,7 +35,7 @@ Only Claude agents become bot chats. A Codex or other agent in the home is an or
 | `.claude/settings.json` | Claude Code (project) | template: `permissions.ask: ["Edit(/SOUL.md)"]` (Edit rules also cover Write), `permissions.allow: ["mcp__paseo__create_agent"]` |
 | `.claude/settings.local.json` | Claude Code (local, gitignored) | `autoMemoryDirectory: "<home>/memory"`, merged into any existing object |
 | `.claude/skills/*` | Claude Code | none |
-| `.gitignore` | git | `.claude/settings.local.json` |
+| `.gitignore` | git | `.claude/settings.local.json`, `.homebot/`; like the other templates, an existing file is left alone |
 | `icon.svg` | Paseo project icon, Bots section | the glyph and gradient chosen in the New bot form (default: robot, gradient picked from the bot id), from `shared/icon.ts`; never overwritten |
 
 ## 2. Home folder and `homebot.json`
