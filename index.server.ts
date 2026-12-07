@@ -15,9 +15,12 @@ import {
   tidyStatusRpc,
   tidyUndoRpc,
 } from "./shared/rpc";
+import { homebotPrefs } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   setNotifications(server.notifications);
+  // Read only by the app (the Bot panel's confirm step); registered so the host stores it.
+  server.registerSettings(homebotPrefs);
 
   // A new bot's icon reaches its workspace at once, so every client draws it.
   const sync = (paseo: PluginHandlerContext["paseo"]) => void syncBots(paseo).catch((error) => console.error("[homebot] sync failed:", String(error)));

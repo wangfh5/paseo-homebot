@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { followNewMain, PrefsScreen } from "./client/new-main";
 import { BotPanel } from "./client/panel";
 import { BotFormScreen } from "./client/screens";
 import { BotsSection, OpenChatScreen } from "./client/sidebar";
@@ -14,6 +15,7 @@ export default function contribute(client: PluginClientContext) {
   const removers = [
     client.addSidebarHeaderItem({ id: "bots", title: "Bots", Component: BotsSection }),
     client.addScreen({ id: "open-chat", title: "Bot", Component: OpenChatScreen }),
+    client.addSettingsScreen({ id: "preferences", title: "Bots", icon: "Bot", Component: PrefsScreen }),
     client.addWorkspacePanel({ id: "bot", title: "Bot", icon: "Bot", locations: ["explorer"], Component: BotPanel }),
     client.addScreen({
       id: "bot-form",
@@ -43,8 +45,10 @@ export default function contribute(client: PluginClientContext) {
       icon: "MessageCirclePlus",
       keywords: ["bot", "newmain"],
       context: "workspace",
-      onSelect: async ({ workspace, rpc }) => {
-        await rpc(botNewMainRpc, { botId: botOf(workspace.metadata, "workspace").botId });
+      onSelect: async ({ workspace, rpc, paseo, workspaceLayout }) => {
+        const hb = botOf(workspace.metadata, "workspace");
+        await rpc(botNewMainRpc, { botId: hb.botId });
+        void followNewMain(paseo, workspaceLayout, workspace.id, hb.mainAgentId ?? null);
       },
     }),
     client.addSlashCommand({
@@ -52,10 +56,11 @@ export default function contribute(client: PluginClientContext) {
       description: "Start a fresh main chat for this bot; \"force\" rotates even while workers run",
       argumentHint: "[force]",
       context: "agent",
-      onSubmit: async ({ agent, rpc, args }) => {
+      onSubmit: async ({ agent, workspace, rpc, args, paseo, workspaceLayout }) => {
         const force = args.trim() === "force";
         if (!force && args.trim()) throw new Error("Usage: /newmain [force]");
         await rpc(botNewMainRpc, { botId: botOf(agent.metadata, "chat").botId, force });
+        void followNewMain(paseo, workspaceLayout, workspace.id, botMetaOf(workspace.metadata)?.mainAgentId ?? null);
       },
     }),
   ];

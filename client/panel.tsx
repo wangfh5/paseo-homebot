@@ -6,6 +6,7 @@ import {
   useAgents,
   usePaseo,
   useRpc,
+  useSettings,
   useWorkspace,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
@@ -20,9 +21,11 @@ import {
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type TidyStatus, botMetaOf, botNewMainRpc, botRetireRpc, tidyNowRpc, tidySetRpc, tidyStatusRpc, tidyUndoRpc } from "../shared/rpc";
+import { homebotPrefs } from "../shared/settings";
+import { ConfirmNewMain, showChat } from "./new-main";
 
 /** Styles only for the few rows the settings kit has no component for: tappable list rows and change lines. */
 function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
@@ -114,11 +117,11 @@ function AgentRow({ agentRef, role, trailing, styles, open }: { agentRef: AgentR
 }
 
 /** "New" next to the main chat: starts a fresh main chat (the old one is flushed and kept). */
-function NewMainButton({ onPress, disabled, styles }: { onPress: () => void; disabled: boolean; styles: Styles }) {
+function NewMainButton({ onPress, busy, styles }: { onPress: () => void; busy: boolean; styles: Styles }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="New main chat" disabled={disabled} onPress={onPress} style={[styles.pill, disabled && { opacity: 0.5 }]}>
-      <Icon name="Plus" size={12} color={styles.muted} />
-      <Text style={styles.hint}>New</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="New main chat" disabled={busy} onPress={onPress} style={[styles.pill, busy && { opacity: 0.5 }]}>
+      {busy ? null : <Icon name="Plus" size={12} color={styles.muted} />}
+      <Text style={styles.hint}>{busy ? "Starting…" : "New"}</Text>
     </Pressable>
   );
 }
@@ -218,7 +221,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const runText = data?.running
     ? "Tidying now…"
     : run
-      ? `${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
+      ? `Last run ${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
       : "Not run yet";
   const schedule = data?.on ? (data.every === "week" ? "Weekly" : "Nightly") : "Off";
   return (
@@ -229,7 +232,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
       {data ? (
         <SettingsCard>
           <View style={styles.stack}>
-            <Text style={styles.hint}>Last run {runText}</Text>
+            <Text style={styles.hint}>{runText}</Text>
             {data.turnedOff ? <Text style={styles.error}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
             {data.last
               ? summaryLines(data.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)
@@ -313,6 +316,11 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
     groupBy: (a) => botMetaOf(a.metadata)?.role ?? "side",
   });
   const newMain = useMutation({ mutationFn: useRpc(botNewMainRpc) });
+  const prefs = useSettings(homebotPrefs);
+  const [confirmNewMain, setConfirmNewMain] = useState(false);
+  // While set, a rotation is under way from this main (null: there was none); the new main is shown once it exists.
+  const [rotatingFrom, setRotatingFrom] = useState<string | null | undefined>(undefined);
+  const mainId = hb?.mainAgentId ?? null;
   const retire = useMutation({ mutationFn: useRpc(botRetireRpc) });
   const [confirmRetire, setConfirmRetire] = useState(false);
   const layoutOf = useWorkspaceLayout(workspaceId);
@@ -327,6 +335,18 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
     }
   };
   const open = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;
+  useEffect(() => {
+    if (rotatingFrom === undefined || !mainId || mainId === rotatingFrom) return;
+    setRotatingFrom(undefined);
+    showChat(layoutOf, mainId);
+  }, [rotatingFrom, mainId, layoutOf]);
+  useEffect(() => {
+    if (rotatingFrom === undefined) return;
+    const timer = setTimeout(() => setRotatingFrom(undefined), 5 * 60_000);
+    return () => clearTimeout(timer);
+  }, [rotatingFrom]);
+  const startNewMain = () => newMain.mutate({ botId }, { onSuccess: () => setRotatingFrom(mainId) });
+  const askNewMain = () => (prefs.status === "ready" && !prefs.values.confirmNewMain ? startNewMain() : setConfirmNewMain(true));
 
   if (!hb) {
     return (
@@ -338,7 +358,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
   }
 
   const main = groups.find((g) => g.key === "main")?.items ?? [];
-  const newMainButton = <NewMainButton disabled={newMain.isPending} onPress={() => newMain.mutate({ botId })} styles={styles} />;
+  const newMainButton = <NewMainButton busy={newMain.isPending || rotatingFrom !== undefined} onPress={askNewMain} styles={styles} />;
   const side = groups.find((g) => g.key === "side")?.items ?? [];
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.body}>
@@ -354,6 +374,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
           ))}
         </SettingsCard>
         {newMain.error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(newMain.error.message ?? newMain.error)}</Text> : null}
+        <ConfirmNewMain open={confirmNewMain} onOpenChange={setConfirmNewMain} onConfirm={startNewMain} colors={theme.colors} />
       </SettingsSection>
       <RecentRuns botId={botId} styles={styles} open={open} />
       <MemoryTidy botId={botId} styles={styles} />
