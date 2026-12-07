@@ -99,4 +99,4 @@ After a source edit: `npm run typecheck && p plugin reload homebot`.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The memory tidy-up is ported from [Orca](https://github.com/stablyai/orca) (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

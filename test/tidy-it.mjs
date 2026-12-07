@@ -60,7 +60,7 @@ One line per fact, newest first. Longer notes go in memory/<topic>.md.
 - 2026-11-28 Owner prefers short replies.
 - 2026-11-27 Owner's lab group meets on Thursdays.
 - 2026-11-26 Owner drinks green tea, not coffee.
-- 2026-11-25 Owner's thesis topic is quantum Monte Carlo.
+- 2026-11-25 Owner's garden has three apple trees.
 - 2026-11-24 Owner uses Zotero for papers.
 - 2026-11-23 Owner's laptop is a MacBook Air.
 - 2026-11-22 Owner wants papers summarised in Chinese.
