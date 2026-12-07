@@ -20,7 +20,7 @@ import {
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type TidyStatus, botMetaOf, botNewMainRpc, botRetireRpc, tidyNowRpc, tidySetRpc, tidyStatusRpc, tidyUndoRpc } from "../shared/rpc";
 
@@ -40,6 +40,11 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     muted: c.foregroundMuted,
     trailing: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 },
     danger: { color: c.statusDanger, fontSize: 14 },
+    struck: { color: c.foregroundMuted, textDecorationLine: "line-through" as const },
+    pill: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: c.border },
+    segments: { flexDirection: "row" as const, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: c.border, borderRadius: 7, overflow: "hidden" as const },
+    selected: c.surface2,
+    colors: c,
   };
 }
 type Styles = ReturnType<typeof makeStyles>;
@@ -68,25 +73,54 @@ function HeaderAction({ icon, label, onPress, disabled, styles }: { icon: string
   );
 }
 
-/** A tappable list row inside a SettingsCard: title, muted hint, chevron. */
-function LinkRow({ title, hint, onPress, styles }: { title: string; hint?: string; onPress?: () => void; styles: Styles }) {
+type AgentStatus = "initializing" | "idle" | "running" | "error" | "closed";
+function dotColor(c: Styles["colors"], status: AgentStatus) {
+  return status === "running" ? c.accent : status === "error" ? c.statusDanger : status === "initializing" ? c.statusWarning : c.foregroundMuted;
+}
+
+function Dot({ color }: { color: string }) {
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />;
+}
+
+/** A tappable list row inside a SettingsCard: optional lead, title, muted hint, then a trailing element or a chevron. */
+function LinkRow({ title, hint, lead, trailing, onPress, styles }: { title: string; hint?: string; lead?: ReactNode; trailing?: ReactNode; onPress?: () => void; styles: Styles }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Open ${title}`} disabled={!onPress} onPress={onPress} style={styles.row}>
+      {lead}
       <View style={styles.rowBody}>
         <Text numberOfLines={1} style={styles.title}>
           {title}
         </Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      {onPress ? <Icon name="ChevronRight" size={16} color={styles.muted} /> : null}
+      {trailing ?? (onPress ? <Icon name="ChevronRight" size={16} color={styles.muted} /> : null)}
     </Pressable>
   );
 }
 
-function AgentRow({ agentRef, role, styles, open }: { agentRef: AgentRef; role: string; styles: Styles; open?: (id: string) => void }) {
+function AgentRow({ agentRef, role, trailing, styles, open }: { agentRef: AgentRef; role: string; trailing?: ReactNode; styles: Styles; open?: (id: string) => void }) {
   const agent = useAgent(agentRef, (a) => ({ title: a.title ?? a.id, status: a.status }));
   if (!agent) return null;
-  return <LinkRow title={agent.title} hint={`${role} · ${cap(agent.status)}`} styles={styles} onPress={open && (() => open(agentRef.id))} />;
+  return (
+    <LinkRow
+      title={agent.title}
+      hint={`${role} · ${cap(agent.status)}`}
+      lead={<Dot color={dotColor(styles.colors, agent.status)} />}
+      trailing={trailing}
+      styles={styles}
+      onPress={open && (() => open(agentRef.id))}
+    />
+  );
+}
+
+/** "New" next to the main chat: starts a fresh main chat (the old one is flushed and kept). */
+function NewMainButton({ onPress, disabled, styles }: { onPress: () => void; disabled: boolean; styles: Styles }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="New main chat" disabled={disabled} onPress={onPress} style={[styles.pill, disabled && { opacity: 0.5 }]}>
+      <Icon name="Plus" size={12} color={styles.muted} />
+      <Text style={styles.hint}>New</Text>
+    </Pressable>
+  );
 }
 
 const RUNS = 5;
@@ -135,10 +169,11 @@ function RecentRuns({ botId, styles, open }: { botId: string; styles: Styles; op
   );
 }
 
-function summaryLines(last: NonNullable<TidyStatus["last"]>): [string, string][] {
+type Change = [icon: string, text: string, struck?: boolean];
+function summaryLines(last: NonNullable<TidyStatus["last"]>): Change[] {
   return [
-    ...last.learned.map((t): [string, string] => ["Plus", t]),
-    ...last.replaced.map((t): [string, string] => ["Minus", `${t} (replaced)`]),
+    ...last.learned.map((t): Change => ["Plus", t]),
+    ...last.replaced.map((t): Change => ["Minus", t, true]),
     ...last.filed.map((f): [string, string] => ["ArrowRight", `${plural(f.count, "line")} filed to memory/${f.topic}.md`]),
     ...(last.moved ? [["ArrowRight", `${plural(last.moved, "line")} moved to memory/archive.md`] as [string, string]] : []),
     ...(last.merged ? [["Merge", `${plural(last.merged, "repeated line")} merged`] as [string, string]] : []),
@@ -146,14 +181,24 @@ function summaryLines(last: NonNullable<TidyStatus["last"]>): [string, string][]
   ];
 }
 
-function Line({ icon, text, styles }: { icon: string; text: string; styles: Styles }) {
+function Line({ icon, text, struck, styles }: { icon: string; text: string; struck?: boolean; styles: Styles }) {
   return (
     <View style={styles.line}>
       <View style={{ paddingTop: 2 }}>
         <Icon name={icon} size={14} color={styles.muted} />
       </View>
-      <Text style={[styles.title, { flex: 1 }]}>{text}</Text>
+      <Text style={[styles.title, { flex: 1 }, struck && styles.struck]}>{text}</Text>
     </View>
+  );
+}
+
+/** A row that shows or hides what sits under it. */
+function Disclosure({ label, open, onToggle, styles }: { label: string; open: boolean; onToggle: () => void; styles: Styles }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.row}>
+      <Text style={[styles.title, { flex: 1 }]}>{label}</Text>
+      <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={styles.muted} />
+    </Pressable>
   );
 }
 
@@ -166,6 +211,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
   const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const data = query.data;
   const error = query.error ?? now.error ?? set.error ?? undo.error;
   const run = data?.lastRun;
@@ -174,6 +220,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
     : run
       ? `${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
       : "Not run yet";
+  const schedule = data?.on ? (data.every === "week" ? "Weekly" : "Nightly") : "Off";
   return (
     <SettingsSection
       title="Memory tidy-up"
@@ -181,33 +228,45 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
     >
       {data ? (
         <SettingsCard>
-          <SettingsSwitch
-            label="Tidy up automatically"
-            hint={data.on ? "From 3 AM, when there are new chats" : "Off"}
-            error={data.turnedOff ? `Turned off after repeated failures: ${data.turnedOff}` : null}
-            value={data.on}
-            disabled={set.isPending}
-            onValueChange={(on) => set.mutate({ botId, on })}
-          />
-          {data.on ? (
-            <SettingsSwitch
-              label="Once a week"
-              hint="Instead of each night"
-              value={data.every === "week"}
-              disabled={set.isPending}
-              onValueChange={(weekly) => set.mutate({ botId, every: weekly ? "week" : "night" })}
-            />
-          ) : null}
-          <SettingsRow label="Last run" hint={runText} />
-          {data.last ? (
-            <View style={styles.stack}>
-              <Text style={styles.hint}>Last change, {ago(data.last.at)}</Text>
-              {summaryLines(data.last).map(([icon, text], i) => (
-                <Line key={i} icon={icon} text={text} styles={styles} />
-              ))}
-            </View>
-          ) : null}
+          <View style={styles.stack}>
+            <Text style={styles.hint}>Last run {runText}</Text>
+            {data.turnedOff ? <Text style={styles.error}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
+            {data.last
+              ? summaryLines(data.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)
+              : null}
+          </View>
           {data.history.length ? <LinkRow title="History" hint={plural(data.history.length, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
+          <Disclosure label={`Auto tidy-up · ${schedule}`} open={settingsOpen} onToggle={() => setSettingsOpen(!settingsOpen)} styles={styles} />
+          {settingsOpen ? (
+            <>
+              <SettingsSwitch
+                label="Tidy memory automatically"
+                hint={data.on ? "From 3 AM, when there are new chats" : undefined}
+                value={data.on}
+                disabled={set.isPending}
+                onValueChange={(on) => set.mutate({ botId, on })}
+              />
+              {data.on ? (
+                <View style={styles.segments}>
+                  {(["night", "week"] as const).map((every, i) => {
+                    const selected = data.every === every;
+                    return (
+                      <Pressable
+                        key={every}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        disabled={set.isPending || selected}
+                        onPress={() => set.mutate({ botId, every })}
+                        style={{ flex: 1, alignItems: "center", paddingVertical: 6, backgroundColor: selected ? styles.selected : "transparent", borderLeftWidth: i ? 1 : 0, borderLeftColor: styles.colors.border }}
+                      >
+                        <Text style={[styles.hint, selected && { color: styles.title.color, fontWeight: "500" }]}>{every === "week" ? "Once a week" : "Every night"}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </>
+          ) : null}
         </SettingsCard>
       ) : null}
       {error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(error.message ?? error)}</Text> : null}
@@ -232,7 +291,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
                     <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
                   ))}
                   {row.removed.map((l, i) => (
-                    <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} styles={styles} />
+                    <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} struck styles={styles} />
                   ))}
                 </View>
               ) : null}
@@ -279,20 +338,16 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
   }
 
   const main = groups.find((g) => g.key === "main")?.items ?? [];
+  const newMainButton = <NewMainButton disabled={newMain.isPending} onPress={() => newMain.mutate({ botId })} styles={styles} />;
   const side = groups.find((g) => g.key === "side")?.items ?? [];
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.body}>
-      <SettingsSection
-        title="Chats"
-        trailing={<HeaderAction icon="Plus" label="New main chat" disabled={newMain.isPending} onPress={() => newMain.mutate({ botId })} styles={styles} />}
-      >
+      <SettingsSection title="Chats">
         <SettingsCard>
           {main.length ? (
-            main.map((ref) => <AgentRow key={ref.key} agentRef={ref} role="Main" styles={styles} open={open} />)
+            main.map((ref) => <AgentRow key={ref.key} agentRef={ref} role="Main" trailing={newMainButton} styles={styles} open={open} />)
           ) : (
-            <View style={styles.stack}>
-              <Text style={styles.hint}>No main chat</Text>
-            </View>
+            <LinkRow title="No main chat" trailing={newMainButton} styles={styles} />
           )}
           {side.map((ref) => (
             <AgentRow key={ref.key} agentRef={ref} role="Side" styles={styles} open={open} />
