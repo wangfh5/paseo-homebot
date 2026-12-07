@@ -50,7 +50,7 @@ paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claud
   --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
 
-Pass `--mode auto`: without a mode, a run uses Claude's default mode and waits in Paseo at every permission prompt. A run with nothing to say replies `NO_REPLY`, but Paseo still shows its "Agent finished" notice, so keep cadences sparse. Retiring a bot does not delete its schedules. Each `/newmain` likewise raises an "Agent finished" notice for the old main's flush turn, next to "New main chat ready".
+Pass `--mode auto`: without a mode, a run uses Claude's default mode and waits in Paseo at every permission prompt. A run with nothing to say replies `NO_REPLY`, but Paseo still shows its "Agent finished" notice, so keep cadences sparse. Retiring a bot does not delete its schedules. `/newmain save` likewise raises an "Agent finished" notice for the old main's save turn, next to "New main chat ready".
 
 ## Migrating an Orca bot
 

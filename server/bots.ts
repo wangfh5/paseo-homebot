@@ -189,7 +189,7 @@ async function refuseLiveWorkers(paseo: PaseoApi, mainId: string) {
  * Refuses while the main has live workers (unless `force`); otherwise returns at once and rotates in
  * the background. A second request while one is pending joins it, so concurrent calls rotate once.
  */
-export async function newMain(paseo: PaseoApi, botId: string, flush = true, force = false) {
+export async function newMain(paseo: PaseoApi, botId: string, flush = false, force = false) {
   const { meta } = await findBot(paseo, botId);
   if (!rotating.has(botId) && meta.mainAgentId && !force) await refuseLiveWorkers(paseo, meta.mainAgentId);
   // Checked again after the awaits, with no await before `rotating.set`, so concurrent calls join.

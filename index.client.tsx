@@ -53,13 +53,13 @@ export default function contribute(client: PluginClientContext) {
     }),
     client.addSlashCommand({
       name: "newmain",
-      description: "Start a fresh main chat for this bot; \"force\" rotates even while workers run",
-      argumentHint: "[force]",
+      description: "Start a fresh main chat for this bot; \"save\" has the old one save to memory first, \"force\" rotates even while workers run",
+      argumentHint: "[save] [force]",
       context: "agent",
       onSubmit: async ({ agent, workspace, rpc, args, paseo, workspaceLayout }) => {
-        const force = args.trim() === "force";
-        if (!force && args.trim()) throw new Error("Usage: /newmain [force]");
-        await rpc(botNewMainRpc, { botId: botOf(agent.metadata, "chat").botId, force });
+        const words = args.trim().split(/\s+/).filter(Boolean);
+        if (words.some((w) => w !== "save" && w !== "force")) throw new Error("Usage: /newmain [save] [force]");
+        await rpc(botNewMainRpc, { botId: botOf(agent.metadata, "chat").botId, flush: words.includes("save"), force: words.includes("force") });
         void followNewMain(paseo, workspaceLayout, workspace.id, botMetaOf(workspace.metadata)?.mainAgentId ?? null);
       },
     }),

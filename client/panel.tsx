@@ -116,7 +116,7 @@ function AgentRow({ agentRef, role, trailing, styles, open }: { agentRef: AgentR
   );
 }
 
-/** "New" next to the main chat: starts a fresh main chat (the old one is flushed and kept). */
+/** "New" next to the main chat: starts a fresh main chat; the old one is archived. */
 function NewMainButton({ onPress, busy, styles }: { onPress: () => void; busy: boolean; styles: Styles }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="New main chat" disabled={busy} onPress={onPress} style={[styles.pill, busy && { opacity: 0.5 }]}>

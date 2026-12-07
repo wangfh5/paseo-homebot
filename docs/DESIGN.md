@@ -8,7 +8,7 @@ A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one curr
 
 1. Tagging the Claude chats in a home with their bot and role.
 2. One short rules note per open (identity, memory, delegation).
-3. The main chat: create, adopt, `ensureMain`, `/newmain` rotation with a memory flush, retire.
+3. The main chat: create, adopt, `ensureMain`, `/newmain` rotation (a memory flush only with `/newmain save`), retire.
 4. A little UI: a Bots sidebar section, a Bot panel, the New bot form with an icon picker, Command Center items and `/newmain`.
 
 ## 1. Objects
@@ -65,7 +65,7 @@ If step 3 or 4 throws, the files from step 2 are removed, `settings.local.json` 
 
 **`ensureMain`**, under a per-bot async lock: if `mainAgentId` names a live agent, return it; otherwise create a main in the bot workspace (`provider: "claude/<main.model or Paseo default>"`, `modeId`, title `<Name> · MM-DD`) and store its id. Always through the workspace handle; `paseo.agents.create({cwd})` would make a second workspace.
 
-**`bot.new-main {botId, flush=true, force=false}`** (Bot panel, Command Center, `/newmain [force]`):
+**`bot.new-main {botId, flush=false, force=false}`** (Bot panel, Command Center, `/newmain [save] [force]`; only `save` sets `flush`, since the nightly tidy-up already reads the archived main):
 
 1. Unless `force`, refuse while any non-archived child of the main (`agents.list` filtered on label `paseo.parent-agent-id = <main>`) is running or initializing, is idle with `backgroundWork` pending (a backgrounded command that will wake it), or changed in the last 10 s (Paseo delivers `agent_finished` to the main about 2 s after a worker goes idle), naming them. Archiving a main archives its same-workspace children, running or not, and Paseo drops queued completion notices for an archived recipient, so a rotation would lose the work and its result.
 2. Otherwise return `{accepted:true}` at once (plugin RPCs time out at 30 s) and rotate in the background. A request while one is pending joins it, so concurrent calls rotate once.
@@ -119,7 +119,7 @@ Every run, silent or not, ends with Paseo's native "Agent finished" notice (body
 | Command Center | `addCommandCenterItem` | global "New bot…", "Adopt folder as bot…"; workspace "New main chat" (open a main from the Bots section) |
 | Slash command | `addSlashCommand` | `/newmain [force]` |
 | Settings | `defineSettings` (host scope) + `addSettingsScreen` | `confirmNewMain` (default on), read only by the app |
-| Notifications | server `notifications.send` | "New main chat ready", rotation errors. The flush turn also raises Paseo's native "Agent finished" notice for the old main (body usually `NO_REPLY`). |
+| Notifications | server `notifications.send` | "New main chat ready", rotation errors. A `/newmain save` flush turn also raises Paseo's native "Agent finished" notice for the old main (body usually `NO_REPLY`). |
 
 Command Center items cannot be scoped to bot workspaces in 0.19.1; elsewhere they answer "Not a bot workspace". Opening an archived run lands on Paseo's "Workspace archived" page (Unarchive to read it), as History does.
 

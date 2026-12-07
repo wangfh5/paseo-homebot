@@ -34,7 +34,7 @@ export default function contribute(server: PluginServerContext) {
     sync(paseo);
     return adopted;
   });
-  server.handle(botNewMainRpc, async ({ botId, flush, force }, { paseo }) => newMain(paseo, botId, flush ?? true, force));
+  server.handle(botNewMainRpc, async ({ botId, flush, force }, { paseo }) => newMain(paseo, botId, flush ?? false, force));
   server.handle(botOpenMainRpc, async ({ botId }, { paseo }) => ({ agentId: await ensureMain(paseo, botId) }));
   server.handle(botSyncRpc, async (_input, { paseo }) => (await syncBots(paseo), { ok: true as const }));
   server.handle(botRetireRpc, async ({ botId }, { paseo }) => retireBot(paseo, botId));
