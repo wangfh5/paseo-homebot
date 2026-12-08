@@ -1,15 +1,14 @@
 // Tidy-up, ported from Orca's nightly Tidy-up (stablyai/orca d23f9e2: main/bots/bot-memory-tidy-up*.ts):
-// once a night a bot tidies its own memory from its new chats. Its run is a tool-free conversation in the
+// once a night a bot tidies its own memory from its new chats. Its run is a no-tools conversation in the
 // bot's home whose reply is a draft, which homebot checks and writes itself, onto the files as they are then.
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { botMetaOf } from "../shared/rpc";
 import type { TidyStatus, TidySummary } from "../shared/rpc";
-import { FLUSH_PROMPT, claudeModel, listWorkspaces } from "./bots";
-import { mainProvider } from "./home";
+import { FLUSH_PROMPT, listWorkspaces, mainConfig } from "./bots";
 import { type PaseoApi, currentHandle } from "./handle";
-import { type HomebotJson, readMarker, writeMarker } from "./home";
+import { type HomebotJson, mainProvider, readMarker, writeMarker } from "./home";
 import {
   ARCHIVE,
   type Change,
@@ -248,7 +247,7 @@ const block = (name: string, body: string) => `BEGIN ${name}\n${body}\nEND ${nam
 export function tidyPrompt(memory: string, dir: string, chats: Chat[], today: string) {
   const { topics, archive } = memoryFiles(dir);
   return [
-    "Tidy-up: tidy your memory using your chats since your last tidy-up. You have no tools in this run: everything you need is below, and homebot writes your files from your reply.",
+    "Tidy-up: tidy your memory using your chats since your last tidy-up. Use no tools in this run: everything you need is below, and homebot writes your files from your reply.",
     "",
     `- Keep MEMORY.md a short index of about ${TARGET_FACTS} lines: what you must know in every chat, one line per fact, newest first. Keep each line's " · from: " mark as it is, its date unless the next rule renews it, and every line without a date as it is.`,
     `- When the chats below use a dated line again (your owner says it again, asks about it or corrects you by it, or you act on it in a reply to them), give it today's date and move it to the top. Lines in use stay new; lines left unused sink and are the first to move out.`,
@@ -282,14 +281,34 @@ export function tidyPrompt(memory: string, dir: string, chats: Chat[], today: st
 
 class Failed extends Error {}
 
-/** The tool-free conversation in the bot's home: it knows its soul and memory, has no tools, and is archived after. */
+/**
+ * The drafting chat runs on the main's provider and model, held to no tools as far as its harness allows:
+ * Claude Code's tool switch, Codex's read-only sandbox with no approvals, Antigravity's plan mode; any other (pi) has only
+ * the prompt. homebot writes the files either way, after its checks.
+ */
+async function draftConfig(paseo: PaseoApi, marker: HomebotJson) {
+  const { provider } = await mainConfig(paseo, marker);
+  switch (mainProvider(marker)) {
+    case "claude":
+      return { provider, modeId: "default", options: { extraArgs: { tools: "" } } };
+    case "codex":
+      // Read-only sandbox, and nothing ever asks for approval (a write just fails), so the background run cannot stall.
+      return { provider, options: { sandbox_mode: "read-only", approval_policy: "never", web_search: "disabled" } };
+    case "antigravity":
+      return { provider, modeId: "plan" };
+    default:
+      return { provider };
+  }
+}
+
+/** The conversation in the bot's home: it knows its soul and memory, uses no tools, and is archived after. */
 async function draftReply(paseo: PaseoApi, botId: string, home: string, prompt: string) {
   const marker = readMarker(home);
   if (!marker) throw new Failed("homebot.json is missing or invalid.");
   let agent;
   try {
     agent = await paseo.agents.create({
-      config: { provider: `claude/${await claudeModel(paseo, mainProvider(marker) === "claude" ? marker.main.model : undefined)}`, modeId: "default", options: { extraArgs: { tools: "" } } },
+      config: await draftConfig(paseo, marker),
       cwd: home,
       title: "Tidy-up",
       background: true,

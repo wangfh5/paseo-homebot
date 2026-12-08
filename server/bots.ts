@@ -141,14 +141,6 @@ export function knownMainConfig(marker: HomebotJson): MainConfig | null {
   return known && known.key === JSON.stringify(marker.main) ? known.config : null;
 }
 
-/** The memory tidy-up's drafting chat stays Claude (it needs Claude Code's tool-free mode); the main's model only when the main is Claude. */
-export async function claudeModel(paseo: PaseoApi, model: unknown) {
-  const { models } = await paseo.providers.listModels("claude");
-  const pick = model ? models?.find((m) => m.id === model) : (models?.find((m) => m.isDefault) ?? models?.[0]);
-  if (!pick) throw new Error(model ? `main.model ${JSON.stringify(model)} is not a Claude model on this host` : "No Claude model available on this host");
-  return pick.id;
-}
-
 async function createMain(paseo: PaseoApi, workspaceId: string, meta: BotWorkspaceMeta) {
   const marker = mustMarker(meta.home);
   const agent = await paseo.workspaces.ref(workspaceId).agents.create({
