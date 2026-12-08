@@ -4,7 +4,7 @@ Homebot turns a folder into a personal bot that lives in Paseo. A bot is a plain
 
 ## How it works
 
-Claude Code supplies the bot's soul, memory and skills straight from the home folder: `CLAUDE.md` imports `SOUL.md`, auto memory is kept in `memory/`, and skills live in `.claude/skills/`. Paseo supplies chats, history, notifications, workers and schedules. Homebot only adds what neither covers:
+Claude Code supplies the bot's soul, memory and skills straight from the home folder: `CLAUDE.md` imports `SOUL.md`, auto memory is kept in `memory/`, and skills live in `.agents/skills/` (`.claude/skills` links there). The soul and skills use the layout other harnesses read too: `AGENTS.md` links to `SOUL.md`, and Codex, pi and Antigravity load `AGENTS.md` and `.agents/skills/` on their own; bot chats, memory and the rules note are still Claude only. Paseo supplies chats, history, notifications, workers and schedules. Homebot only adds what neither covers:
 
 - It tags every Claude chat in a bot home as belonging to that bot: main, side, worker or scheduled run, including chats opened with the native New chat button, the CLI, a schedule or another chat. Codex and other providers in the home stay ordinary chats.
 - Each time a bot chat opens, it appends a short rules note naming the bot and its home, how to treat memory, and when to hand bigger work to a Paseo worker (started with Paseo's `create_agent` tool; the result comes back to the chat when the worker finishes). A `## Delegation` section in `SOUL.md` replaces the default delegation rules.

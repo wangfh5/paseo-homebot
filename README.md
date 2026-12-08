@@ -22,7 +22,7 @@ Paseo compiles the TypeScript itself: no build step and no runtime npm dependenc
 | --- | --- |
 | `index.server.ts` | registers the RPCs and hooks |
 | `server/home.ts` | `homebot.json` validation, path guards, template seeding with undo |
-| `server/templates.ts` | home templates (`CLAUDE.md`, `SOUL.md`, `.claude/settings.json`, `.gitignore`) |
+| `server/templates.ts` | home templates (`CLAUDE.md`, `SOUL.md`, `.claude/settings.json`, `.gitignore`); `server/home.ts` adds the `AGENTS.md` and `.claude/skills` links |
 | `server/bots.ts` | create, adopt, `ensureMain`, new main (rotation and its live-worker guard), retire, per-bot lock, sidebar icons |
 | `server/hooks.ts` | create, open, create-after and archive hooks, all wrapped by `safe()`; the rules note |
 | `shared/rpc.ts` | RPC contracts and the `metadata.homebot` shape |
@@ -35,9 +35,11 @@ A bot home:
 <home>/
   homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{model?, modeId}, tidyUp?:{on, since?}}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
-  .claude/settings.json        # ask before editing SOUL.md; allow mcp__paseo__create_agent
+  AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
+  .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent
   .claude/settings.local.json  # host-local autoMemoryDirectory
-  .claude/skills/              # optional
+  .agents/skills/              # skills, read by Codex, pi, Antigravity
+  .claude/skills -> ../.agents/skills   # the same skills for Claude Code; adopt moves an existing .claude/skills folder
   .homebot/tidy.json           # memory tidy-up state and history (gitignored)
 ```
 
@@ -62,7 +64,7 @@ mkdir -p ~/Bots && cp -R ~/.orca/bots/$SLUG "$H" && cd "$H"
 rm AGENTS.md CLAUDE.md bot.json                  # Orca's own files; adopt writes CLAUDE.md
 rm -rf .claude/skills .agents                    # Orca's links back into ~/.orca
 mkdir -p memory .claude && mv MEMORY.md memory/MEMORY.md
-mv skills .claude/skills
+mkdir -p .agents && mv skills .agents/skills    # adopt links .claude/skills to it
 ```
 
 1. In Paseo, the Bots "+" > Existing folder (or Command Center > "Adopt folder as bot…") > `~/Bots/<slug>`. To choose the model, set `main.model` in the new `homebot.json` to a Claude model id Paseo lists, then `/newmain`; an unlisted id makes `/newmain` fail with a notification and keeps the current main.

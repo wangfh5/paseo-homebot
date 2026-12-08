@@ -14,9 +14,9 @@ ${name} is a personal assistant bot. Replace this paragraph with a one-paragraph
 - Write who ${name} is, how it speaks, and what it looks after.
 `;
 
-// Edit rules also cover Write. Starting workers is pre-approved; answering their permissions is not.
+// Edit rules also cover Write; AGENTS.md is a link to SOUL.md. Starting workers is pre-approved; answering their permissions is not.
 export const SETTINGS_JSON = `${JSON.stringify(
-  { permissions: { allow: ["mcp__paseo__create_agent"], ask: ["Edit(/SOUL.md)"] } },
+  { permissions: { allow: ["mcp__paseo__create_agent"], ask: ["Edit(/SOUL.md)", "Edit(/AGENTS.md)"] } },
   null,
   2,
 )}

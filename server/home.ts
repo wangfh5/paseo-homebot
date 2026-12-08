@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -99,10 +99,22 @@ export function readLocalSettings(home: string): Record<string, unknown> {
   return json as Record<string, unknown>;
 }
 
+/** True for anything at `path`, a dangling symlink included. */
+const present = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Writes `homebot.json` when `writeMarkerFile` is set and the missing template files (never overwriting),
- * and points auto memory at this host's path. Returns an undo that removes what it created and restores
- * `settings.local.json`, for a create or adopt that fails afterwards.
+ * and points auto memory at this host's path. The soul and skills use the layout most harnesses read:
+ * `AGENTS.md` links to `SOUL.md`, and skills live in `.agents/skills` with `.claude/skills` linking there
+ * (an existing `.claude/skills` folder moves over). Returns an undo that takes back what it created or
+ * moved and restores `settings.local.json`, for a create or adopt that fails afterwards.
  */
 export function seedHome(
   home: string,
@@ -111,42 +123,55 @@ export function seedHome(
   localSettings: Record<string, unknown>,
   icon: { glyph?: IconGlyph; color?: number } = {},
 ) {
-  const made: string[] = [];
+  const undos: Array<() => void> = [];
   const mkdirs = (dir: string) => {
-    if (existsSync(dir)) return;
+    if (present(dir)) return;
     mkdirs(dirname(dir));
     mkdirSync(dir);
-    made.push(dir);
+    // A folder that is no longer empty stays.
+    undos.push(() => {
+      try {
+        rmdirSync(dir);
+      } catch {}
+    });
   };
-  const write = (rel: string, content: string) => {
+  const create = (rel: string, make: (file: string) => void) => {
     const file = join(home, rel);
-    if (existsSync(file)) return;
+    if (present(file)) return;
     mkdirs(dirname(file));
-    writeFileSync(file, content);
-    made.push(file);
+    make(file);
+    undos.push(() => rmSync(file, { force: true }));
   };
+  const write = (rel: string, content: string) => create(rel, (file) => writeFileSync(file, content));
+  const link = (rel: string, target: string) => create(rel, (file) => symlinkSync(target, file));
   if (writeMarkerFile) write(MARKER, markerText(marker));
   write("CLAUDE.md", CLAUDE_MD);
   write("SOUL.md", soulMd(marker.name));
+  link("AGENTS.md", "SOUL.md");
   write("memory/MEMORY.md", MEMORY_SEED);
   write(".claude/settings.json", SETTINGS_JSON);
   write(".gitignore", GITIGNORE);
   write("icon.svg", botIconSvg(icon.glyph ?? "robot", icon.color ?? colorFor(marker.id)));
+  const skills = join(home, ".agents", "skills");
+  const claudeSkills = join(home, ".claude", "skills");
+  if (!present(skills) && present(claudeSkills) && lstatSync(claudeSkills).isDirectory()) {
+    mkdirs(dirname(skills));
+    renameSync(claudeSkills, skills);
+    undos.push(() => renameSync(skills, claudeSkills));
+  }
+  mkdirs(skills);
+  link(".claude/skills", "../.agents/skills");
   const local = join(home, ".claude", "settings.local.json");
   const before = existsSync(local) ? readFileSync(local) : null;
   writeFileSync(local, `${JSON.stringify({ ...localSettings, autoMemoryDirectory: join(home, "memory") }, null, 2)}\n`);
   return () => {
     if (before) writeFileSync(local, before);
     else rmSync(local, { force: true });
-    // Newest first, so files go before their folders; a folder that is no longer empty stays.
-    for (const path of made.reverse()) {
+    // Newest first, so links and files go before the folders they sit in.
+    for (const undo of undos.reverse()) {
       try {
-        rmSync(path, { force: true });
-      } catch {
-        try {
-          rmdirSync(path);
-        } catch {}
-      }
+        undo();
+      } catch {}
     }
   };
 }

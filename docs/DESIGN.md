@@ -31,10 +31,12 @@ Only Claude agents become bot chats. A Codex or other agent in the home is an or
 | `homebot.json` | the plugin | validated on every read; written by create, adopt and a copied folder's new id |
 | `CLAUDE.md` (`@SOUL.md`) | Claude Code | template |
 | `SOUL.md` | Claude Code, through the import | template; its first paragraph describes the bot |
+| `AGENTS.md` → `SOUL.md` | Codex, pi, Antigravity (Claude Code reads it only when there is no `CLAUDE.md`, so the soul loads once) | symlink; an existing `AGENTS.md` is left alone |
 | `memory/MEMORY.md` + topic files | Claude Code auto memory | created empty |
-| `.claude/settings.json` | Claude Code (project) | template: `permissions.ask: ["Edit(/SOUL.md)"]` (Edit rules also cover Write), `permissions.allow: ["mcp__paseo__create_agent"]` |
+| `.claude/settings.json` | Claude Code (project) | template: `permissions.ask: ["Edit(/SOUL.md)", "Edit(/AGENTS.md)"]` (Edit rules also cover Write; the second covers edits through the link), `permissions.allow: ["mcp__paseo__create_agent"]` |
 | `.claude/settings.local.json` | Claude Code (local, gitignored) | `autoMemoryDirectory: "<home>/memory"`, merged into any existing object |
-| `.claude/skills/*` | Claude Code | none |
+| `.agents/skills/*` | Codex, pi, Antigravity | created empty; adopt moves an existing `.claude/skills` folder here unless `.agents/skills` exists |
+| `.claude/skills` → `../.agents/skills` | Claude Code | symlink; an existing `.claude/skills` that is not moved is left alone |
 | `.gitignore` | git | `.claude/settings.local.json`, `.homebot/`; like the other templates, an existing file is left alone |
 | `icon.svg` | Paseo project icon, Bots section | the glyph and gradient chosen in the New bot form (default: robot, gradient picked from the bot id), from `shared/icon.ts`; never overwritten |
 
@@ -208,7 +210,7 @@ Not ported, because Orca is the writer of a bot's memory and homebot is not (Cla
 | Plugin permission notification | Paseo already sends "Agent needs permission". |
 | The emoji (form field, `bot.create` input, default `🤖`) | `icon.svg` identifies a bot; chat titles and the rules head use the name. |
 | Pinning bot workspaces and the "bot" / "bot · no main" row badge | The `bot` label, its filter, the icon and the Bots section cover them; a tap in the Bots section recreates a missing main. |
-| Codex injection of `SOUL.md` and memory | Bot chats are Claude only. |
+| Codex injection of `SOUL.md` and memory | Bot chats are Claude only. Other harnesses get the soul and skills from `AGENTS.md` and `.agents/skills/`, not from the plugin. |
 | The start pass (archive extra mains, reconcile at plugin start) | Its main job was heartbeat reconcile; the rare extra main is a documented limit. |
 | The PreCompact template hook | Its note was about channel messages awaiting replies. |
 
