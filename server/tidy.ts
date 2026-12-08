@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { botMetaOf } from "../shared/rpc";
 import type { TidyStatus, TidySummary } from "../shared/rpc";
 import { FLUSH_PROMPT, claudeModel, listWorkspaces } from "./bots";
+import { mainProvider } from "./home";
 import { type PaseoApi, currentHandle } from "./handle";
 import { type HomebotJson, readMarker, writeMarker } from "./home";
 import {
@@ -288,7 +289,7 @@ async function draftReply(paseo: PaseoApi, botId: string, home: string, prompt: 
   let agent;
   try {
     agent = await paseo.agents.create({
-      config: { provider: `claude/${await claudeModel(paseo, marker.main.model)}`, modeId: "default", options: { extraArgs: { tools: "" } } },
+      config: { provider: `claude/${await claudeModel(paseo, mainProvider(marker) === "claude" ? marker.main.model : undefined)}`, modeId: "default", options: { extraArgs: { tools: "" } } },
       cwd: home,
       title: "Tidy-up",
       background: true,

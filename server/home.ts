@@ -12,7 +12,8 @@ export interface HomebotJson {
   name: string;
   /** Older bots only; new bots get none. When set it still prefixes chat titles and the rules head. */
   emoji?: string;
-  main: { model?: string; modeId: string };
+  /** The main chat; workers and Slack chats follow it. `provider` unset means claude; `model` unset means the provider's default; `modeId` unset means `auto` for claude, else the provider's default. */
+  main: { provider?: string; model?: string; modeId?: string };
   /** Memory tidy-up; unset means on, every night. `since`: when it was last turned on. */
   tidyUp?: { on: boolean; every?: "night" | "week"; since?: number };
 }
@@ -45,7 +46,7 @@ function withDefaults(json: Partial<HomebotJson> & { id: string }): HomebotJson 
     ...json,
     id: json.id,
     name: typeof json.name === "string" && json.name ? json.name : "Bot",
-    main: { modeId: "auto", ...(json.main ?? {}) },
+    main: { ...(json.main ?? {}) },
   };
 }
 
@@ -76,9 +77,11 @@ export function slugify(name: string) {
   return slug || `bot-${Date.now().toString(36)}`;
 }
 
-export function newMarker(name: string): HomebotJson {
-  return withDefaults({ id: newBotId(), name });
+export function newMarker(name: string, main: HomebotJson["main"] = { provider: "claude", modeId: "auto" }): HomebotJson {
+  return withDefaults({ id: newBotId(), name, main });
 }
+
+export const mainProvider = (marker: HomebotJson) => marker.main.provider || "claude";
 
 /** The bot's name, prefixed by the emoji an older homebot.json may still carry. */
 export function botLabel(marker: HomebotJson) {

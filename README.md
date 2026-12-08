@@ -33,7 +33,7 @@ A bot home:
 
 ```
 <home>/
-  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{model?, modeId}, tidyUp?:{on, since?}}; older bots may also carry emoji
+  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?}, tidyUp?:{on, since?}}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
   .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent
@@ -45,14 +45,14 @@ A bot home:
 
 ## Recurring work
 
-Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh Claude chat that knows the soul and memory, gets its own workspace, and is archived when it ends; the Bot panel lists recent runs.
+Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
 
 ```bash
 paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claude/<model> --mode auto \
   --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
 
-Pass `--mode auto`: without a mode, a run uses Claude's default mode and waits in Paseo at every permission prompt. A run with nothing to say replies `NO_REPLY`, but Paseo still shows its "Agent finished" notice, so keep cadences sparse. Retiring a bot does not delete its schedules. `/newmain save` likewise raises an "Agent finished" notice for the old main's save turn, next to "New main chat ready".
+Pass a mode that does not stop for approval: `--mode auto` for Claude (without it a run waits in Paseo at every permission prompt), `auto` or `full-access` for Codex; pi has no modes. A pi run has no MCP unless pi's MCP adapter is installed, so it cannot post to Slack with `slack_send`. A run with nothing to say replies `NO_REPLY`, but Paseo still shows its "Agent finished" notice, so keep cadences sparse. Retiring a bot does not delete its schedules. `/newmain save` likewise raises an "Agent finished" notice for the old main's save turn, next to "New main chat ready".
 
 ## Migrating an Orca bot
 
@@ -67,7 +67,7 @@ mkdir -p memory .claude && mv MEMORY.md memory/MEMORY.md
 mkdir -p .agents && mv skills .agents/skills    # adopt links .claude/skills to it
 ```
 
-1. In Paseo, the Bots "+" > Existing folder (or Command Center > "Adopt folder as bot…") > `~/Bots/<slug>`. To choose the model, set `main.model` in the new `homebot.json` to a Claude model id Paseo lists, then `/newmain`; an unlisted id makes `/newmain` fail with a notification and keeps the current main.
+1. In Paseo, the Bots "+" > Existing folder (or Command Center > "Adopt folder as bot…") > `~/Bots/<slug>`. To choose the harness or model, set `main.provider` (default `claude`) and `main.model` in the new `homebot.json` to ids Paseo lists, then `/newmain`; an unlisted id makes `/newmain` fail with a notification and keeps the current main.
 2. Ask the bot: "Reshape memory/MEMORY.md into Claude Code's auto-memory index format: one line per entry linking a topic file in memory/, details in topic files with frontmatter. Keep every fact."
 3. Recreate Orca's scheduled jobs by hand with `paseo schedule create --cwd ~/Bots/<slug> …` as above.
 4. To let the bot start workers without asking each time, run `claude` once in the home and accept the trust dialog; Claude Code ignores the template's `permissions.allow` in an untrusted folder.

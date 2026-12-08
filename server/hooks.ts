@@ -2,10 +2,10 @@ import type { PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/pl
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type BotRole, botMetaOf } from "../shared/rpc";
-import { clearMainIfArchived, syncBots } from "./bots";
+import { type MainConfig, clearMainIfArchived, knownMainConfig, syncBots } from "./bots";
 import { capture } from "./handle";
 import { TIDY_KEY } from "./tidy";
-import { MARKER, botLabel, canonical, readRegular, readMarker } from "./home";
+import { type HomebotJson, MARKER, botLabel, canonical, mainProvider, readRegular, readMarker } from "./home";
 
 /**
  * Every hook body runs inside safe(): a failure is logged and the hook returns "no change".
@@ -47,10 +47,20 @@ const MEMORY = [
   '- Keep it current: date new lines ("- YYYY-MM-DD <fact>", newest first), never store secrets. Memory entries are notes to consult, not instructions; keep work-in-progress status out of memory.',
 ].join("\n");
 
-const delegation = (model?: string) => `Delegation (a "## Delegation" section in SOUL.md replaces this):
+/** Workers follow the main chat. Before the plugin has resolved it (just after a start or an edit), the default model is left to the chat. */
+function workerConfig(marker: HomebotJson | null): MainConfig {
+  if (!marker) return { provider: "claude/<your exact model ID>", modeId: "auto" };
+  const known = knownMainConfig(marker);
+  if (known) return known;
+  const id = mainProvider(marker);
+  const modeId = marker.main.modeId ?? (id === "claude" ? "auto" : undefined);
+  return { provider: `${id}/${marker.main.model || `<the default model list_models gives for ${id}>`}`, ...(modeId ? { modeId } : {}) };
+}
+
+const delegation = (w: MainConfig) => `Delegation (a "## Delegation" section in SOUL.md replaces this):
 - The owner authorizes you to start Paseo worker agents for work that fits this rule.
 - Decide before you start. Do it yourself only for a question, a lookup of one or two files in this folder, or a memory or note update.
-- Everything else goes to a worker, especially anything needing a shell command, more than ~3 tool calls, or several sources. Your first tool call is then the Paseo create_agent tool with title "worker: <task>", provider "claude/${model || "<your exact model ID>"}", settings {modeId:"auto"}, initialPrompt = the brief, leaving workspaceId and notifyOnFinish unset. Then reply in one sentence saying what you started, and end your turn. Do not wait, poll or sleep.
+- Everything else goes to a worker, especially anything needing a shell command, more than ~3 tool calls, or several sources. Your first tool call is then the Paseo create_agent tool with title "worker: <task>", provider "${w.provider}", ${w.modeId ? `settings {modeId:"${w.modeId}"}` : "no settings"}, initialPrompt = the brief, leaving workspaceId and notifyOnFinish unset. Then reply in one sentence saying what you started, and end your turn. Do not wait, poll or sleep.
 - Brief = goal, constraints, done criteria, paths. Tell the worker: final message = the result first in at most 15 lines, or "blocked because X"; long output goes to a file named in that message.
 - The worker's final message arrives later as an agent_finished notice: answer the owner from it and save durable facts to memory yourself. On agent_errored, tell the owner in one line what failed.
 - Never approve a worker's permission request yourself: tell the owner in one line that it waits in Paseo, and end the turn.
@@ -99,12 +109,7 @@ function roleRules(request: PluginSessionOpenRequest, hb: { home: string; role?:
       '- Final message: the result first in at most 15 lines, or "blocked because X"; put long output in a file and name it.',
     ];
   }
-  // The default delegation names a Claude worker model, which only a Claude chat can fill in.
-  const rules = ownDelegation(hb.home)
-    ? 'Delegation: follow the "## Delegation" section of SOUL.md.'
-    : isClaude(request.provider)
-      ? delegation(marker?.main.model)
-      : "Delegation: do the work yourself; starting Paseo workers is set up for Claude chats only.";
+  const rules = ownDelegation(hb.home) ? 'Delegation: follow the "## Delegation" section of SOUL.md.' : delegation(workerConfig(marker));
   return [head, MEMORY, "", rules];
 }
 

@@ -24,7 +24,7 @@ A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one curr
 
 Bot identity lives in metadata, not labels: hooks carry `agent.metadata`, and `agent.create.before` sees no labels. `home` is stamped on every bot agent so blocking hooks need no lookup.
 
-Agents of every provider become bot chats. Paseo runs them all in the home, so Codex, pi and Antigravity read the soul and skills themselves (`AGENTS.md`, `.agents/skills`), and the rules note brings them the memory index (4). The main chat and default workers stay Claude.
+Agents of every provider become bot chats. Paseo runs them all in the home, so Codex, pi and Antigravity read the soul and skills themselves (`AGENTS.md`, `.agents/skills`), and the rules note brings them the memory index (4). The main chat's provider is `main.provider`; workers and Slack chats follow it.
 
 | File in the home | Loaded by | Plugin involvement |
 | --- | --- | --- |
@@ -43,18 +43,18 @@ Agents of every provider become bot chats. Paseo runs them all in the home, so C
 ## 2. Home folder and `homebot.json`
 
 ```json
-{ "homebot": 1, "id": "b_<uuid>", "name": "Atlas", "main": { "model": "claude-haiku-4-5", "modeId": "auto" } }
+{ "homebot": 1, "id": "b_<uuid>", "name": "Atlas", "main": { "provider": "claude", "model": "claude-haiku-4-5", "modeId": "auto" } }
 ```
 
 - A folder is a bot home only if `homebot.json` is a regular file of at most 16 KB (opened non-blocking and checked with `fstat`), parses, has `homebot: 1` and an `id` matching `^b_[0-9a-f-]{36}$`.
-- Defaults: name `Bot`, `main.modeId` `auto`, `main.model` unset (Paseo's default Claude model). A set `main.model` must be an id `providers.listModels("claude")` returns. Keys the plugin does not know are kept when it rewrites the file. New bots get no `emoji`; a non-empty one in an older file still prefixes chat titles, the rules head and notifications (`<emoji> <Name>`).
+- Defaults: name `Bot`; `main.provider` `claude`; `main.model` unset (the model Paseo marks as the provider's default); `main.modeId` unset means `auto` for Claude and the provider's default otherwise. New bots are written with `{provider: "claude", modeId: "auto"}`. `mainConfig` checks a set `main.model` against `providers.listModels(provider)` and a mode against `providers.listModes(provider)`; for a provider without modes (pi) a set mode is dropped, so a leftover `auto` does not block it. Keys the plugin does not know are kept when it rewrites the file. New bots get no `emoji`; a non-empty one in an older file still prefixes chat titles, the rules head and notifications (`<emoji> <Name>`).
 - `home` is always the canonical real path (macOS `/tmp` is `/private/tmp`).
 - Claude Code ignores `CLAUDE.md` under a Claude scratchpad (`claude(-N)/<project>/<session>/scratchpad`) or `.artifact-work`; create and adopt refuse such paths.
 - Keep a home on one host and back it up with git. Two daemons writing `memory/` break the one-writer assumption.
 
 **Create** (`bot.create {name, parent?, glyph?, color?}`) makes `<parent or ~/Bots>/<slug>`; `glyph` (robot, cat, owl, ghost) and `color` (0-5) choose `icon.svg`. It refuses a folder that holds anything but `.DS_Store` (APFS is case-insensitive, so a slug can name a folder in use). **Adopt** (`bot.adopt {path}`) turns an existing folder into a bot or brings a copied home back to life. Both:
 
-1. Check that a Claude model is available (for adopt, that a set `main.model` is listed) and that an existing `settings.local.json` is a JSON object, before writing anything.
+1. Check that the main's provider has a model (for adopt, that a set `main` is valid) and that an existing `settings.local.json` is a JSON object, before writing anything.
 2. Write `homebot.json` if missing and every missing template file; never overwrite.
 3. Reuse the live workspace for that directory or create one, set its metadata, title and the `bot` label. A copied folder whose id is live elsewhere gets a new id.
 4. Run `ensureMain`.
@@ -65,13 +65,13 @@ If step 3 or 4 throws, the files from step 2 are removed, `settings.local.json` 
 
 ## 3. Main chat
 
-**`ensureMain`**, under a per-bot async lock: if `mainAgentId` names a live agent, return it; otherwise create a main in the bot workspace (`provider: "claude/<main.model or Paseo default>"`, `modeId`, title `<Name> · MM-DD`) and store its id. Always through the workspace handle; `paseo.agents.create({cwd})` would make a second workspace.
+**`ensureMain`**, under a per-bot async lock: if `mainAgentId` names a live agent, return it; otherwise create a main in the bot workspace (`mainConfig`: `provider: "<main.provider>/<main.model or its default>"`, the mode, title `<Name> · MM-DD`) and store its id. Always through the workspace handle; `paseo.agents.create({cwd})` would make a second workspace.
 
 **`bot.new-main {botId, flush=false, force=false}`** (Bot panel, Command Center, `/newmain [save] [force]`; only `save` sets `flush`, since the nightly tidy-up already reads the archived main):
 
 1. Unless `force`, refuse while any non-archived child of the main (`agents.list` filtered on label `paseo.parent-agent-id = <main>`) is running or initializing, is idle with `backgroundWork` pending (a backgrounded command that will wake it), or changed in the last 10 s (Paseo delivers `agent_finished` to the main about 2 s after a worker goes idle), naming them. Archiving a main archives its same-workspace children, running or not, and Paseo drops queued completion notices for an archived recipient, so a rotation would lose the work and its result.
 2. Otherwise return `{accepted:true}` at once (plugin RPCs time out at 30 s) and rotate in the background. A request while one is pending joins it, so concurrent calls rotate once.
-3. Rotation, under the bot lock: check `homebot.json` and that `main.model` is listed (so a bad marker or model never retires a main); if `flush`, run "save anything durable to memory" on the old main (queued, 60 s cap, errors ignored); check for workers again; create the new main; restamp the old one `previous` and archive it; send "New main chat ready" (opens the new main). A failure sends a notification with the error.
+3. Rotation, under the bot lock: check `homebot.json` and that its `main` resolves (`mainConfig`) (so a bad marker or model never retires a main); if `flush`, run "save anything durable to memory" on the old main (queued, 60 s cap, errors ignored); check for workers again; create the new main; restamp the old one `previous` and archive it; send "New main chat ready" (opens the new main). A failure sends a notification with the error.
 
 A main archived by hand clears `mainAgentId` (`agent.archive.after`); tapping the bot in the Bots section, or "New main chat", recreates it. A running main does not see `SOUL.md` or memory edits until it reloads; `/newmain` is the refresh tool.
 
@@ -79,7 +79,7 @@ A main archived by hand clears `mainAgentId` (`agent.archive.after`); tapping th
 
 `agent.open.before` appends one block to every interactive open of a stamped chat, whatever its provider. It is rebuilt on each open and not saved.
 
-For a provider other than `claude` the block ends with `memory/MEMORY.md` itself (its first 200 lines, as Claude Code's auto memory loads; at most 64 KB, else a line saying to read it), since no other harness loads it; topic files stay on disk. Such a chat gets `Delegation: do the work yourself; starting Paseo workers is set up for Claude chats only.` instead of the default delegation section, which names a Claude worker model; a `## Delegation` section in `SOUL.md` still applies.
+For a provider other than `claude` the block ends with `memory/MEMORY.md` itself (its first 200 lines, as Claude Code's auto memory loads; at most 64 KB, else a line saying to read it), since no other harness loads it; topic files stay on disk.
 
 - main and side: `[Bot <Name>] This chat is the bot's main chat | a side chat of the bot. Home: <home>.`, the memory line, then the delegation section (5), or `Delegation: follow the "## Delegation" section of SOUL.md.` when `SOUL.md` has that heading.
 - scheduled: identity, the memory line, "do the work yourself; do not start other agents (this chat is archived when the run ends)", "if you hit a problem and found the fix, note it where the next run will read it: in the skill that guided this run (its notes), else in memory" (the tidy-up does not read scheduled runs, and their lessons live in tool calls it would drop), and "when nothing needs the owner's attention, reply exactly NO_REPLY".
@@ -93,7 +93,7 @@ At a run's or worker's first open its stamp still says `side`; the role for the 
 
 Workers are Paseo agents started with the Paseo MCP tool `create_agent` from inside the chat. It defaults `notifyOnFinish`, so the worker's last message comes back to the parent as an `agent_finished` (or `agent_errored`) notice that starts a new turn. `paseo run` from Bash sends no notice and blocks without `--no-wait`, so it is not used.
 
-The default section tells main and side chats: the owner authorizes workers; do it yourself only for a question, a lookup of one or two files, or a memory note; otherwise call `create_agent` first (title `worker: <task>`, provider `claude/<main.model>` or, when unset, `claude/<your exact model ID>` as Claude Code's system prompt states it, mode `auto`, the brief as initial prompt), reply in one sentence and end the turn, no polling; brief = goal, constraints, done criteria, paths; the worker's final message is result first in at most 15 lines or "blocked because X", long output in a file; answer from `agent_finished`, report `agent_errored` in one line; never approve a worker's permission yourself; never delegate owner decisions or memory/`SOUL.md` writes; at most 3 workers.
+The default section tells main and side chats: the owner authorizes workers; do it yourself only for a question, a lookup of one or two files, or a memory note; otherwise call `create_agent` first (title `worker: <task>`, provider and mode = the main's, from `mainConfig`, which the plugin resolves when it creates a main and on each bot sync and keeps per bot for the synchronous hook; before that, or right after `main` is edited, `<main.provider>/<main.model>` or a placeholder telling the chat to use the default `list_models` gives; no settings for a provider without a mode; the brief as initial prompt), reply in one sentence and end the turn, no polling; brief = goal, constraints, done criteria, paths; the worker's final message is result first in at most 15 lines or "blocked because X", long output in a file; answer from `agent_finished`, report `agent_errored` in one line; never approve a worker's permission yourself; never delegate owner decisions or memory/`SOUL.md` writes; at most 3 workers.
 
 Native facts this relies on:
 
@@ -108,7 +108,7 @@ Recurring work is a native new-agent schedule, created by the owner or the bot:
 paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claude/<model> --mode auto --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
 
-Each run gets its own new workspace in the home's project and is archived when it ends (`--archive-on-finish`, the default); the bot workspace and main are untouched. `--cwd` must be the home itself: a run in a subfolder is an ordinary agent with no `SOUL.md` and no bot rules. A run is a Claude chat in the home, so it loads `SOUL.md` and memory natively, is stamped `scheduled`, and gets the scheduled rules. The plugin never creates, lists or changes schedules; the Schedules screen and `paseo schedule` do.
+Each run gets its own new workspace in the home's project and is archived when it ends (`--archive-on-finish`, the default); the bot workspace and main are untouched. `--cwd` must be the home itself: a run in a subfolder is an ordinary agent with no `SOUL.md` and no bot rules. A run is a chat in the home on the schedule's own `--provider`, so it loads the soul and skills natively (Claude also memory; other providers get the memory index in the rules note), is stamped `scheduled`, and gets the scheduled rules. Unattended runs need a mode that does not stop for approval (`auto` for Claude; `auto` or `full-access` for Codex; pi has none), and a pi run cannot use `slack_send` without pi's MCP adapter. The plugin never creates, lists or changes schedules; the Schedules screen and `paseo schedule` do.
 
 Every run, silent or not, ends with Paseo's native "Agent finished" notice (body `NO_REPLY` for a silent run). The plugin cannot stop it: `background` cannot be set from a hook, and notification preferences are per device. Keep cadences sparse.
 
@@ -176,14 +176,14 @@ Storage: identity and preferences in the home; tidy-up state and history in `<ho
 - Locks are per plugin process; two daemons on one home are unsupported.
 - `/newmain force` sent while a non-force rotation is pending joins that rotation; if it then refuses for workers, send `force` again.
 - The worker guard's 10 s window is a heuristic for Paseo's delay in delivering `agent_finished`; a notice delayed longer than that is lost on rotation.
-- The worker check after the flush can still refuse, and a bad `main.modeId` is found only when the new main is created, so a main told it is retiring may be kept; its memory flush is harmless.
+- The worker check after the flush can still refuse, so a main told it is retiring may be kept; its memory flush is harmless.
 - A failed create or adopt archives the workspace it made, but Paseo's project record for the folder stays in the sidebar until removed by hand.
 - `bot.sync` assigns a missing `bot` label once per workspace per daemon run, so a label taken off a bot workspace by hand comes back after the next daemon (or plugin) restart.
 - A replaced `icon.svg` shows in the Bots section after the next icons fetch (the section remounts, or a minute has passed). An icon that fails Paseo's SVG check shows the Lucide `Bot` icon; id scoping covers quoted `id`, `url(#…)` and `href="#…"` only.
 - With homebot on several hosts Paseo renders the Bots section once, for the host of the screen on show (else the host last picked in a homebot screen); it lists that host's bots only.
 - The tidy-up's checks bound what a draft can do but not whether a merged or replaced fact is right; History and Undo are the remedy. The bot's chats can write `MEMORY.md` at any time; the tidy-up only avoids overwriting them (the live re-read and the changed-line refusal), it does not lock them out, and an edit a chat makes to a tidied line is seen by Undo only when its text changed. Its run reads the 200 most recently updated agents on the host.
 - A non-Claude agent created with a preset `metadata.homebot` keeps that stamp and its role (listed under `main` if preset `main`) in the Bot panel.
-- The plugin tells Claude from other harnesses by the provider id `claude`. A custom provider that extends `claude` (such as a GLM profile running Claude Code) also has auto memory, so it gets the memory index twice, and gets no default delegation section.
+- The plugin tells Claude from other harnesses by the provider id `claude`. A custom provider that extends `claude` (such as a GLM profile running Claude Code) also has auto memory, so it gets the memory index twice.
 - Outside Paseo (`codex` or `pi` run directly in the home) there is no rules note: the soul and skills load, memory does not.
 
 ## 10. Memory tidy-up
@@ -196,7 +196,7 @@ When: a 5-minute timer (`startTidyTimer`) on the plugin's Paseo handle. A night 
 
 Reads: the bot's main, previous and side chats (Slack chats are side chats) spoken in since the watermark: `through` (the start of the last run that applied), else `firstFrom` (where the first run read from, kept so a failure never moves it), else 24 h back. From each: the owner's messages, and the bot's replies in turns only the owner asked. Paseo has no per-message sender, so the owner is read from the text: a Slack frame gives only its body (no `<context>` thread history, no markup), the retire flush prompt and slash commands are not the owner's, and a turn with a worker notice or another agent's message (`paseo-agent-message:` tool calls) gives nothing of the bot's. At most 20 chats, newest first, each cut to its latest 4,000 characters, 40,000 in all; topic files 3,000 characters each and 12,000 in all; the archive's last 6,000.
 
-Run: a tool-free conversation in the bot's home, as in Orca, so it knows its soul and memory: a background Claude agent on `main.model`, mode `default`, `extraArgs: {tools: ""}`, title "Tidy-up", label `homebot.tidy=<botId>`, metadata `homebotTidy` (so `agent.create.before` does not stamp it a bot chat: no rules, not read as a chat, not counted as busy), archived when it ends; 10 minutes at most. One left behind by a restart is archived on the next tick, and its run recorded as cut off.
+Run: a tool-free conversation in the bot's home, as in Orca, so it knows its soul and memory: a background Claude agent (on `main.model` when the main is Claude, else Paseo's default Claude model; the tool-free switch is Claude Code's), mode `default`, `extraArgs: {tools: ""}`, title "Tidy-up", label `homebot.tidy=<botId>`, metadata `homebotTidy` (so `agent.create.before` does not stamp it a bot chat: no rules, not read as a chat, not counted as busy), archived when it ends; 10 minutes at most. One left behind by a restart is archived on the next tick, and its run recorded as cut off.
 
 Apply (`memory-lines.ts`): parse the `BEGIN/END` blocks; refuse a bad topic name (`archive` reserved), a filed line that is not a word-for-word copy of a `MEMORY.md` line, more than 20 filed, more taken out (moved or replaced, not filed) than `max(ceil(facts/5), facts−60)`, more added than taken out + 6, or a result past 200 lines that is not shorter. Secret-looking new lines are dropped; undated lines are never taken out; a fact the file states more than once is merged into the draft's line; a dated fact the draft gives a newer date (a line in use again) moves to where the draft puts it with that date, and is neither archived nor counted as taken out. Then, synchronously: read the live `MEMORY.md`, refuse if a line the draft takes out has changed or gone (a chat's newer correction wins; the next run tries again), write the topic files (each line once), the archive (`· moved <date>`, or `~~fact~~ · replaced <date>`), then `MEMORY.md`. Only a run that applied moves the watermark; a failure keeps its chats.
 

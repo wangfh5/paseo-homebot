@@ -13,6 +13,7 @@ import {
   canonical,
   defaultParent,
   newBotId,
+  mainProvider,
   newMarker,
   readLocalSettings,
   readMarker,
@@ -101,10 +102,46 @@ async function setBotMeta(paseo: PaseoApi, workspaceId: string, meta: BotWorkspa
   await paseo.workspaces.ref(workspaceId).setMetadata({ homebot: meta as unknown as JsonValue });
 }
 
+/** What a new main chat (and a worker or Slack chat, which follow it) is created with. */
+export interface MainConfig {
+  /** `provider/model`, as the SDK and Paseo's create_agent tool require. */
+  provider: string;
+  modeId?: string;
+}
+
+const resolvedMains = new Map<string, { key: string; config: MainConfig }>();
+
 /**
- * The SDK requires `provider/model`. A set `main.model` must be one Paseo lists for Claude (checked before
- * a rotation archives anything); unset means the model Paseo marks as Claude's default.
+ * `homebot.json`'s `main` checked against what Paseo lists on this host (before a rotation archives anything):
+ * a set `model` must be listed for the provider, unset means its default; a set `modeId` must be one of its
+ * modes, and is dropped for a provider without modes (a pi bot keeps working with a leftover `auto`).
  */
+export async function mainConfig(paseo: PaseoApi, marker: HomebotJson): Promise<MainConfig> {
+  const id = mainProvider(marker);
+  const want = marker.main.model;
+  const { models } = await paseo.providers.listModels(id);
+  const pick = want ? models?.find((m) => m.id === want) : (models?.find((m) => m.isDefault) ?? models?.[0]);
+  if (!pick) throw new Error(want ? `main.model ${JSON.stringify(want)} is not a ${id} model on this host` : `No ${id} model available on this host`);
+  let modeId = marker.main.modeId ?? (id === "claude" ? "auto" : undefined);
+  if (modeId) {
+    const { modes } = await paseo.providers.listModes(id);
+    if (!modes?.length) modeId = undefined;
+    else if (!modes.some((m) => m.id === modeId)) {
+      throw new Error(`main.modeId ${JSON.stringify(modeId)} is not a ${id} mode on this host (${modes.map((m) => m.id).join(", ")})`);
+    }
+  }
+  const config = { provider: `${id}/${pick.id}`, ...(modeId ? { modeId } : {}) };
+  resolvedMains.set(marker.id, { key: JSON.stringify(marker.main), config });
+  return config;
+}
+
+/** The last `mainConfig` for this marker, if `main` has not changed since; for hooks, which must not wait on Paseo. */
+export function knownMainConfig(marker: HomebotJson): MainConfig | null {
+  const known = resolvedMains.get(marker.id);
+  return known && known.key === JSON.stringify(marker.main) ? known.config : null;
+}
+
+/** The memory tidy-up's drafting chat stays Claude (it needs Claude Code's tool-free mode); the main's model only when the main is Claude. */
 export async function claudeModel(paseo: PaseoApi, model: unknown) {
   const { models } = await paseo.providers.listModels("claude");
   const pick = model ? models?.find((m) => m.id === model) : (models?.find((m) => m.isDefault) ?? models?.[0]);
@@ -115,10 +152,7 @@ export async function claudeModel(paseo: PaseoApi, model: unknown) {
 async function createMain(paseo: PaseoApi, workspaceId: string, meta: BotWorkspaceMeta) {
   const marker = mustMarker(meta.home);
   const agent = await paseo.workspaces.ref(workspaceId).agents.create({
-    config: {
-      provider: `claude/${await claudeModel(paseo, marker.main.model)}`,
-      modeId: marker.main.modeId,
-    },
+    config: await mainConfig(paseo, marker),
     title: `${botLabel(marker)} · ${mmdd()}`,
     metadata: { homebot: { botId: meta.botId, home: meta.home, role: "main" } },
   });
@@ -141,7 +175,7 @@ async function rotate(paseo: PaseoApi, botId: string, flush: boolean, force: boo
   const { ws, meta } = await findBot(paseo, botId);
   // Before the flush, so a bad marker or model never retires a main; only the worker check below can
   // still keep a main that was told it is retiring.
-  await claudeModel(paseo, mustMarker(meta.home).main.model);
+  await mainConfig(paseo, mustMarker(meta.home));
   const oldId = meta.mainAgentId && (await isLive(paseo, meta.mainAgentId)) ? meta.mainAgentId : null;
   if (flush && oldId) {
     try {
@@ -267,8 +301,9 @@ export async function createBot(paseo: PaseoApi, input: { name: string; parent?:
   const parent = canonical(input.parent || defaultParent());
   const path = join(parent, slugify(input.name));
   assertPlaceable(path);
-  // The usual failure (no Claude model) is caught before anything is written.
-  await claudeModel(paseo, undefined);
+  // The usual failure (no model for the provider) is caught before anything is written.
+  const marker = newMarker(input.name);
+  await mainConfig(paseo, marker);
   // APFS is case-insensitive: "Documents" under ~ is ~/Documents. Never seed templates into a folder in use.
   const fresh = !existsSync(path);
   if (!fresh && readdirSync(path).some((f) => f !== ".DS_Store")) throw new Error(`${path} already exists and is not empty; adopt it instead`);
@@ -276,7 +311,7 @@ export async function createBot(paseo: PaseoApi, input: { name: string; parent?:
   const home = canonical(path);
   try {
     assertPlaceable(home);
-    return await seedAndRegister(paseo, home, newMarker(input.name), true, {}, input);
+    return await seedAndRegister(paseo, home, marker, true, {}, input);
   } catch (error) {
     if (fresh) {
       try {
@@ -295,8 +330,9 @@ export async function adoptBot(paseo: PaseoApi, input: { path: string }) {
   const local = readLocalSettings(home);
   const marker = readMarker(home);
   if (!marker && existsSync(join(home, MARKER))) throw new Error(`${home}/${MARKER} is not a valid homebot marker`);
-  await claudeModel(paseo, marker?.main.model);
-  return seedAndRegister(paseo, home, marker ?? newMarker(home.split("/").pop() || "Bot"), !marker, local);
+  const bot = marker ?? newMarker(home.split("/").pop() || "Bot");
+  await mainConfig(paseo, bot);
+  return seedAndRegister(paseo, home, bot, !marker, local);
 }
 
 /**
@@ -327,6 +363,9 @@ export async function syncBots(paseo: PaseoApi, minGapMs = 0) {
   for (const w of await listWorkspaces(paseo)) {
     const meta = botMetaOf(w.metadata);
     if (!meta) continue;
+    // Resolved here so the rules hook can name the worker's provider/model without asking Paseo.
+    const marker = readMarker(meta.home);
+    if (marker && !knownMainConfig(marker)) await mainConfig(paseo, marker).catch((error) => console.error("[homebot] main config:", String(error)));
     const text = readRegular(join(meta.home, "icon.svg"), PLUGIN_SVG_ICON_MAX_BYTES);
     const scoped = text === null ? null : scopeIds(text, meta.botId);
     const svg = scoped !== null && !findSvgIconProblem(scoped) ? scoped : null;
