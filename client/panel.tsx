@@ -13,6 +13,7 @@ import {
 import {
   Icon,
   Modal,
+  ProviderIcon,
   ScrollView,
   SettingsAction,
   SettingsCard,
@@ -23,8 +24,20 @@ import {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type TidyStatus, botMetaOf, botNewMainRpc, botRetireRpc, tidyNowRpc, tidySetRpc, tidyStatusRpc, tidyUndoRpc } from "../shared/rpc";
+import {
+  type TidyStatus,
+  botMainRpc,
+  botMetaOf,
+  botNewMainRpc,
+  botRetireRpc,
+  botSetMainRpc,
+  tidyNowRpc,
+  tidySetRpc,
+  tidyStatusRpc,
+  tidyUndoRpc,
+} from "../shared/rpc";
 import { homebotPrefs } from "../shared/settings";
+import { HarnessPicker, harnessLabel, useHarnesses } from "./harness";
 import { ConfirmNewMain, showChat } from "./new-main";
 
 /** Styles only for the few rows the settings kit has no component for: tappable list rows and change lines. */
@@ -307,6 +320,85 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   );
 }
 
+/**
+ * The main chat's harness from homebot.json. Saving checks it on this host and writes the file; the running main
+ * keeps its harness, so the sheet then offers a new main chat.
+ */
+function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: () => void; styles: Styles }) {
+  const read = useRpc(botMainRpc);
+  const query = useQuery({ queryKey: ["homebot.main", botId], queryFn: () => read({ botId }) });
+  const save = useMutation({ mutationFn: useRpc(botSetMainRpc), onSuccess: () => void query.refetch() });
+  const data = query.data;
+  const { providers, models } = useHarnesses(data?.provider ?? "claude");
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<{ provider: string; model: string | null } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const current = draft ?? (data ? { provider: data.provider, model: data.model } : null);
+  const changed = !!draft && !!data && (draft.provider !== data.provider || draft.model !== data.model);
+  const modelId = data?.resolved ? data.resolved.slice(data.provider.length + 1) : (data?.model ?? null);
+  const modelText = (modelId && models.data?.find((m) => m.id === modelId)?.label) ?? modelId ?? "default model";
+  const hint = data ? (data.error ?? `${harnessLabel(providers.data, data.provider)} · ${modelText}`) : "…";
+  const openSheet = () => {
+    setDraft(null);
+    setSaved(false);
+    save.reset();
+    setOpen(true);
+  };
+  return (
+    <>
+      <SettingsCard>
+        <LinkRow
+          title="Main chat harness"
+          hint={hint}
+          lead={data ? <ProviderIcon provider={data.provider} size={16} color={styles.colors.foreground} /> : undefined}
+          onPress={openSheet}
+          styles={styles}
+        />
+      </SettingsCard>
+      <Modal title="Main chat harness" icon={<Icon name="Cpu" size={16} color={styles.title.color} />} open={open} onOpenChange={setOpen}>
+        <Modal.Content>
+        <Text style={styles.hint}>Workers, Slack chats and the memory tidy-up follow the main chat's harness.</Text>
+        {current ? (
+          <SettingsCard>
+            <HarnessPicker
+              provider={current.provider}
+              model={current.model}
+              disabled={save.isPending}
+              onChange={(provider, model) => {
+                setDraft({ provider, model });
+                setSaved(false);
+              }}
+            />
+          </SettingsCard>
+        ) : null}
+        <SettingsCard>
+          {saved ? (
+            <SettingsAction
+              label="Saved"
+              hint="The current main chat keeps its harness. Start a new one to switch; the old one is archived."
+              actionLabel="New main chat"
+              onPress={() => {
+                setOpen(false);
+                onNewMain();
+              }}
+            />
+          ) : (
+            <SettingsAction
+              label="Save"
+              hint="Checked on this host first. Takes effect at the next main chat."
+              error={save.error ? String(save.error.message ?? save.error) : null}
+              actionLabel={save.isPending ? "Checking…" : "Save"}
+              disabled={!changed || save.isPending}
+              onPress={() => draft && save.mutate({ botId, ...draft }, { onSuccess: () => (setSaved(true), setDraft(null)) })}
+            />
+          )}
+        </SettingsCard>
+        </Modal.Content>
+      </Modal>
+    </>
+  );
+}
+
 export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => makeStyles(theme, layout.compact), [theme, layout.compact]);
   const hb = useWorkspace(workspaceId, (ws) => botMetaOf(ws.metadata));
@@ -380,6 +472,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
       <RecentRuns botId={botId} styles={styles} open={open} />
       <MemoryTidy botId={botId} styles={styles} />
       <SettingsSection title="Bot">
+        <MainHarness botId={botId} onNewMain={askNewMain} styles={styles} />
         <SettingsCard>
           <View style={styles.stack}>
             <Text style={styles.title}>Home</Text>

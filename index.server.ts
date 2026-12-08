@@ -1,15 +1,32 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { adoptBot, createBot, ensureMain, findBot, newMain, retireBot, setNotifications, syncBots } from "./server/bots";
+import {
+  adoptBot,
+  botMain,
+  createBot,
+  ensureMain,
+  findBot,
+  listProviderModels,
+  listProviders,
+  newMain,
+  retireBot,
+  setBotMain,
+  setNotifications,
+  syncBots,
+} from "./server/bots";
 import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
 import { setTidy, startTidyTimer, tidyNow, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
   botCreateRpc,
+  botMainRpc,
   botNewMainRpc,
   botOpenMainRpc,
   botRetireRpc,
+  botSetMainRpc,
   botSyncRpc,
+  modelsRpc,
+  providersRpc,
   tidyNowRpc,
   tidySetRpc,
   tidyStatusRpc,
@@ -38,6 +55,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(botOpenMainRpc, async ({ botId }, { paseo }) => ({ agentId: await ensureMain(paseo, botId) }));
   server.handle(botSyncRpc, async (_input, { paseo }) => (await syncBots(paseo), { ok: true as const }));
   server.handle(botRetireRpc, async ({ botId }, { paseo }) => retireBot(paseo, botId));
+  server.handle(providersRpc, async (_input, { paseo }) => listProviders(paseo));
+  server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
+  server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
+  server.handle(botSetMainRpc, async ({ botId, provider, model }, { paseo }) => setBotMain(paseo, botId, provider, model));
 
   // Memory tidy-up: the Bot panel's calls, and a timer that needs a Paseo handle outside any call.
   const homeOf = async (paseo: PluginHandlerContext["paseo"], botId: string) => (capture(paseo), (await findBot(paseo, botId)).meta.home);

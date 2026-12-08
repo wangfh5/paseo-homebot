@@ -289,12 +289,53 @@ async function seedAndRegister(
   }
 }
 
-export async function createBot(paseo: PaseoApi, input: { name: string; parent?: string; glyph?: IconGlyph; color?: number }) {
+/** `main` for a chosen harness: Claude keeps Auto mode; another provider gets its own default mode. */
+export function mainFor(provider: string, model?: string | null, keepMode?: string): HomebotJson["main"] {
+  const modeId = keepMode ?? (provider === "claude" ? "auto" : undefined);
+  return { provider, ...(model ? { model } : {}), ...(modeId ? { modeId } : {}) };
+}
+
+export async function listProviders(paseo: PaseoApi) {
+  const { entries } = await paseo.providers.snapshot();
+  return entries.filter((e) => e.enabled !== false && (e.status === "ready" || e.status === "loading")).map((e) => ({ id: e.provider, label: e.label ?? e.provider }));
+}
+
+export async function listProviderModels(paseo: PaseoApi, provider: string) {
+  const { models, error } = await paseo.providers.listModels(provider);
+  if (!models?.length) throw new Error(error || `No ${provider} model on this host`);
+  return models.map((m) => ({ id: m.id, label: m.label ?? m.id, isDefault: !!m.isDefault }));
+}
+
+export async function botMain(paseo: PaseoApi, botId: string) {
+  const marker = mustMarker((await findBot(paseo, botId)).meta.home);
+  const base = { provider: mainProvider(marker), model: marker.main.model ?? null };
+  try {
+    return { ...base, resolved: (await mainConfig(paseo, marker)).provider, error: null };
+  } catch (error) {
+    return { ...base, resolved: null, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Checked before it is written, so a bad choice leaves homebot.json as it was. The mode stays only within the same provider. */
+export async function setBotMain(paseo: PaseoApi, botId: string, provider: string, model: string | null) {
+  const { meta } = await findBot(paseo, botId);
+  const marker = mustMarker(meta.home);
+  const keep = mainProvider(marker) === provider ? marker.main.modeId : undefined;
+  const next = { ...marker, main: mainFor(provider, model, keep) };
+  const { provider: resolved } = await mainConfig(paseo, next);
+  writeMarker(meta.home, next);
+  return { resolved };
+}
+
+export async function createBot(
+  paseo: PaseoApi,
+  input: { name: string; parent?: string; glyph?: IconGlyph; color?: number; provider?: string; model?: string },
+) {
   const parent = canonical(input.parent || defaultParent());
   const path = join(parent, slugify(input.name));
   assertPlaceable(path);
   // The usual failure (no model for the provider) is caught before anything is written.
-  const marker = newMarker(input.name);
+  const marker = newMarker(input.name, mainFor(input.provider ?? "claude", input.model));
   await mainConfig(paseo, marker);
   // APFS is case-insensitive: "Documents" under ~ is ~/Documents. Never seed templates into a folder in use.
   const fresh = !existsSync(path);

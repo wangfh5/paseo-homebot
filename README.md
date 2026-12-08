@@ -27,7 +27,7 @@ Paseo compiles the TypeScript itself: no build step and no runtime npm dependenc
 | `server/hooks.ts` | create, open, create-after and archive hooks, all wrapped by `safe()`; the rules note |
 | `shared/rpc.ts` | RPC contracts and the `metadata.homebot` shape |
 | `shared/icon.ts` | the `icon.svg` generator (4 glyphs × 6 gradients), shared by the form preview and the seeding |
-| `index.client.tsx`, `client/` | Bots sidebar section and its open-chat screen, Bot panel, Command Center items, `/newmain`, the New bot / Adopt form screen |
+| `index.client.tsx`, `client/` | Bots sidebar section and its open-chat screen, Bot panel, Command Center items, `/newmain`, the New bot / Adopt form screen, the harness and model picker |
 
 A bot home:
 

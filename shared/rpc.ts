@@ -13,8 +13,38 @@ export const botCreateRpc = defineRpc({
     // icon.svg; unset means the robot on a colour picked from the bot id.
     glyph: z.enum(ICON_GLYPHS).optional(),
     color: z.number().int().min(0).max(ICON_COLORS.length - 1).optional(),
+    // The main chat's harness; unset means claude on its default model.
+    provider: z.string().trim().min(1).optional(),
+    model: z.string().trim().min(1).optional(),
   }),
   output: created,
+});
+
+/** The harnesses this host can run (available and enabled), for the main chat pickers. */
+export const providersRpc = defineRpc({
+  name: "providers.list",
+  input: z.object({}),
+  output: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+
+export const modelsRpc = defineRpc({
+  name: "providers.models",
+  input: z.object({ provider: z.string() }),
+  output: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })),
+});
+
+/** The main chat's harness from homebot.json, and what Paseo resolves it to (or why it cannot). */
+export const botMainRpc = defineRpc({
+  name: "bot.main",
+  input: botRef,
+  output: z.object({ provider: z.string(), model: z.string().nullable(), resolved: z.string().nullable(), error: z.string().nullable() }),
+});
+
+/** Writes homebot.json's main after checking it; the next main chat (and workers, Slack chats, tidy-ups) use it. */
+export const botSetMainRpc = defineRpc({
+  name: "bot.main.set",
+  input: z.object({ botId: z.string(), provider: z.string().trim().min(1), model: z.string().trim().min(1).nullable() }),
+  output: z.object({ resolved: z.string() }),
 });
 
 export const botAdoptRpc = defineRpc({

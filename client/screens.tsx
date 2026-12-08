@@ -1,10 +1,11 @@
 import { type PluginScreenProps, useRpc } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsCard } from "@getpaseo/plugin/client/ui";
 import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { botIconSvg, ICON_COLORS, ICON_GLYPHS, type IconGlyph } from "../shared/icon";
 import { botAdoptRpc, botCreateRpc } from "../shared/rpc";
+import { HarnessPicker } from "./harness";
 
 /** A tappable icon preview; the chosen one has an accent ring. */
 function IconChoice({ svg, label, selected, accent, onPress }: {
@@ -62,6 +63,7 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
   // Unset: the server picks the colour from the new bot's id.
   const [color, setColor] = useState(undefined as number | undefined);
   const [parent, setParent] = useState("");
+  const [harness, setHarness] = useState<{ provider: string; model: string | null }>({ provider: "claude", model: null });
   const [path, setPath] = useState("");
   const create = useRpc(botCreateRpc);
   const adoptRpc = useRpc(botAdoptRpc);
@@ -69,7 +71,14 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
     mutationFn: () =>
       adopt
         ? adoptRpc({ path })
-        : create({ name, glyph, ...(color === undefined ? {} : { color }), ...(parent ? { parent } : {}) }),
+        : create({
+            name,
+            glyph,
+            provider: harness.provider,
+            ...(harness.model ? { model: harness.model } : {}),
+            ...(color === undefined ? {} : { color }),
+            ...(parent ? { parent } : {}),
+          }),
     onSuccess: (bot) => navigation?.openAgent({ agentId: bot.mainAgentId, serverId: host.id }),
   });
   const ready = adopt ? path.trim() !== "" : name.trim() !== "";
@@ -100,6 +109,10 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
         <>
           <Text style={styles.label}>Name</Text>
           <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Atlas" placeholderTextColor={c.foregroundMuted} />
+          <Text style={styles.label}>Main chat</Text>
+          <SettingsCard>
+            <HarnessPicker provider={harness.provider} model={harness.model} disabled={submit.isPending} onChange={(provider, model) => setHarness({ provider, model })} />
+          </SettingsCard>
           <Text style={styles.label}>Icon</Text>
           <View style={styles.icons}>
             {ICON_GLYPHS.map((g) => (
