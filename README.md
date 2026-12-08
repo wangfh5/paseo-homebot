@@ -1,12 +1,46 @@
 # paseo-homebot
 
-A thin [Paseo](https://paseo.sh) plugin (id `homebot`) for persistent personal bots: a bot is a folder plus a Paseo workspace (label `bot`) with one main chat on the harness you choose (Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested), listed in a Bots section at the top of the sidebar. The harness reads soul and skills from the folder (`AGENTS.md`, `.agents/skills`; Claude Code via `CLAUDE.md`), and memory comes from Claude Code's auto memory or the plugin's rules note; Paseo supplies chats, history, workers and schedules. [OVERVIEW.md](OVERVIEW.md) describes what it does; the design is in [docs/DESIGN.md](docs/DESIGN.md). To talk to your bots from Slack, add [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels).
+A [Paseo](https://paseo.sh) plugin (id `homebot`) for persistent personal bots. A bot is a folder you own (its home: soul, skills and memory in plain files) plus a Paseo workspace with one main chat, listed in a Bots section at the top of the sidebar. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested.
 
 ![Bots sidebar and Bot workspace panel](assets/bot-workspace.png)
 
+## Design
+
+- **The folder is the bot.** Soul (`SOUL.md`, linked as `AGENTS.md`), skills (`.agents/skills`) and memory (`memory/MEMORY.md`) are plain files in a folder you can edit, put under git, copy to another host and adopt there.
+- **Paseo does the rest.** Chats, history, workers, schedules and notifications are Paseo's own; workers launch from Paseo agent profiles, recurring work is a Paseo schedule. The plugin only fills the gaps: it tags bot chats, adds a short rules note when one opens, swaps the main chat on request, and draws the sidebar section and the Bot panel.
+- **Memory is the one piece it builds.** A nightly tidy-up, ported from Orca, keeps `MEMORY.md` short and current. Its format is Claude Code's auto memory (one dated fact per line, details in topic files); Claude Code loads it itself, other harnesses get it in the rules note.
+- **Channels are optional.** Slack lives in a separate plugin, [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels), layered on top.
+
+```mermaid
+flowchart LR
+  subgraph Home["Bot home: a folder you own"]
+    direction TB
+    S["SOUL.md / AGENTS.md"]
+    K[".agents/skills/"]
+    M["memory/MEMORY.md"]
+    J["homebot.json"]
+  end
+  H{{"Claude Code · Codex · pi · Antigravity"}}
+  subgraph Paseo["Paseo (native)"]
+    direction TB
+    W["Bot workspace"] --> Main["Main chat"]
+    W --> Side["Side chats"]
+    W --> Wk["Workers (agent profiles)"]
+    W --> Sch["Scheduled runs"]
+  end
+  Home -- "read at every chat" --> H --> Paseo
+  P["homebot: tags and rules note, new main chat, nightly memory tidy-up, sidebar and Bot panel"] -. "fills gaps" .-> Paseo
+  P -. "tidies" .-> M
+  C["homebot-channels (optional): Slack"] -. "adds Slack chats" .-> W
+```
+
+[OVERVIEW.md](OVERVIEW.md) describes what it does in detail; the design as built is in [docs/DESIGN.md](docs/DESIGN.md).
+
+![Main chat harness picker](assets/harness.png)
+
 ## Install
 
-Requires Paseo 0.19.1 or later with the Claude provider (Claude Code signed in on the host). Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
+Requires Paseo 0.19.1 or later with the harness the bot's main chat uses (Claude Code by default) signed in on the host. Plugins are trusted, unsandboxed code, and must be enabled on the target daemon (`"pluginsEnabled": true` in its `config.json`, then `paseo daemon reload`).
 
 ```sh
 paseo plugin install git:wangfh5/paseo-homebot                     # local daemon, follows main
@@ -36,7 +70,7 @@ A bot home:
   homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?:{on, since?}}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
-  .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent
+  .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent and list_profiles
   .claude/settings.local.json  # host-local autoMemoryDirectory
   .agents/skills/              # skills, read by Codex, pi, Antigravity
   .claude/skills -> ../.agents/skills   # the same skills for Claude Code; adopt moves an existing .claude/skills folder
