@@ -4,7 +4,7 @@ Targets Paseo 0.19.1 with Claude Code. Plugin id `homebot`.
 
 Guiding rule: the plugin fills only what a Paseo agent lacks. Whatever Paseo or Claude Code already does natively is used natively. Subtract and decouple; simplicity beats completeness.
 
-A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one current main Claude chat. Claude Code supplies soul, memory, skills and permissions from the folder. Paseo supplies chats, history, notifications, workers and schedules. The plugin adds:
+A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one current main chat on the harness `homebot.json` names (Claude Code by default). The harness supplies soul and skills from the folder (Claude Code also memory and permissions); other harnesses get the memory index in the rules note. Paseo supplies chats, history, notifications, workers and schedules. The plugin adds:
 
 1. Tagging the Claude chats in a home with their bot and role.
 2. One short rules note per open (identity, memory, delegation).
@@ -19,7 +19,7 @@ A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one curr
 | Claude agent, role `main` | The current main chat | `{botId, home, role:"main"}` |
 | role `previous` | A rotated main: archived, history still readable | `role:"previous"` |
 | role `side` | Any other Claude chat opened in the home (native New chat, CLI, any client) | `role:"side"` |
-| role `worker` | A Claude agent another chat started in the home (Paseo label `paseo.parent-agent-id`) | `role:"worker"` |
+| role `worker` | An agent another chat started in the home (Paseo label `paseo.parent-agent-id`) | `role:"worker"` |
 | role `scheduled` | A run of a Paseo new-agent schedule whose cwd is the home (label `paseo.schedule-id`) | `role:"scheduled"` |
 
 Bot identity lives in metadata, not labels: hooks carry `agent.metadata`, and `agent.create.before` sees no labels. `home` is stamped on every bot agent so blocking hooks need no lookup.
