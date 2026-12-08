@@ -24,7 +24,7 @@ A bot is a folder (its home) plus a Paseo workspace labelled `bot` with one curr
 
 Bot identity lives in metadata, not labels: hooks carry `agent.metadata`, and `agent.create.before` sees no labels. `home` is stamped on every bot agent so blocking hooks need no lookup.
 
-Only Claude agents become bot chats. A Codex or other agent in the home is an ordinary agent: no stamp, no rules. A stamped chat later switched to another provider gets no rules either.
+Agents of every provider become bot chats. Paseo runs them all in the home, so Codex, pi and Antigravity read the soul and skills themselves (`AGENTS.md`, `.agents/skills`), and the rules note brings them the memory index (4). The main chat and default workers stay Claude.
 
 | File in the home | Loaded by | Plugin involvement |
 | --- | --- | --- |
@@ -77,7 +77,9 @@ A main archived by hand clears `mainAgentId` (`agent.archive.after`); tapping th
 
 ## 4. Rules note
 
-`agent.open.before` appends one block to every interactive open of a stamped Claude chat. It is rebuilt on each open and not saved.
+`agent.open.before` appends one block to every interactive open of a stamped chat, whatever its provider. It is rebuilt on each open and not saved.
+
+For a provider other than `claude` the block ends with `memory/MEMORY.md` itself (its first 200 lines, as Claude Code's auto memory loads; at most 64 KB, else a line saying to read it), since no other harness loads it; topic files stay on disk. Such a chat gets `Delegation: do the work yourself; starting Paseo workers is set up for Claude chats only.` instead of the default delegation section, which names a Claude worker model; a `## Delegation` section in `SOUL.md` still applies.
 
 - main and side: `[Bot <Name>] This chat is the bot's main chat | a side chat of the bot. Home: <home>.`, the memory line, then the delegation section (5), or `Delegation: follow the "## Delegation" section of SOUL.md.` when `SOUL.md` has that heading.
 - scheduled: identity, the memory line, "do the work yourself; do not start other agents (this chat is archived when the run ends)", "if you hit a problem and found the fix, note it where the next run will read it: in the skill that guided this run (its notes), else in memory" (the tidy-up does not read scheduled runs, and their lessons live in tool calls it would drop), and "when nothing needs the owner's attention, reply exactly NO_REPLY".
@@ -180,7 +182,9 @@ Storage: identity and preferences in the home; tidy-up state and history in `<ho
 - A replaced `icon.svg` shows in the Bots section after the next icons fetch (the section remounts, or a minute has passed). An icon that fails Paseo's SVG check shows the Lucide `Bot` icon; id scoping covers quoted `id`, `url(#…)` and `href="#…"` only.
 - With homebot on several hosts Paseo renders the Bots section once, for the host of the screen on show (else the host last picked in a homebot screen); it lists that host's bots only.
 - The tidy-up's checks bound what a draft can do but not whether a merged or replaced fact is right; History and Undo are the remedy. The bot's chats can write `MEMORY.md` at any time; the tidy-up only avoids overwriting them (the live re-read and the changed-line refusal), it does not lock them out, and an edit a chat makes to a tidied line is seen by Undo only when its text changed. Its run reads the 200 most recently updated agents on the host.
-- A non-Claude agent created with a preset `metadata.homebot` keeps that stamp and its role (listed under `main` if preset `main`) in the Bot panel; it gets no rules, so this is cosmetic.
+- A non-Claude agent created with a preset `metadata.homebot` keeps that stamp and its role (listed under `main` if preset `main`) in the Bot panel.
+- The plugin tells Claude from other harnesses by the provider id `claude`. A custom provider that extends `claude` (such as a GLM profile running Claude Code) also has auto memory, so it gets the memory index twice, and gets no default delegation section.
+- Outside Paseo (`codex` or `pi` run directly in the home) there is no rules note: the soul and skills load, memory does not.
 
 ## 10. Memory tidy-up
 
@@ -210,7 +214,7 @@ Not ported, because Orca is the writer of a bot's memory and homebot is not (Cla
 | Plugin permission notification | Paseo already sends "Agent needs permission". |
 | The emoji (form field, `bot.create` input, default `🤖`) | `icon.svg` identifies a bot; chat titles and the rules head use the name. |
 | Pinning bot workspaces and the "bot" / "bot · no main" row badge | The `bot` label, its filter, the icon and the Bots section cover them; a tap in the Bots section recreates a missing main. |
-| Codex injection of `SOUL.md` and memory | Bot chats are Claude only. Other harnesses get the soul and skills from `AGENTS.md` and `.agents/skills/`, not from the plugin. |
+| Codex injection of `SOUL.md` | Other harnesses read the soul from `AGENTS.md` and skills from `.agents/skills/` themselves; the plugin injects only the memory index. |
 | The start pass (archive extra mains, reconcile at plugin start) | Its main job was heartbeat reconcile; the rare extra main is a documented limit. |
 | The PreCompact template hook | Its note was about channel messages awaiting replies. |
 

@@ -57,9 +57,27 @@ const delegation = (model?: string) => `Delegation (a "## Delegation" section in
 - Never delegate owner decisions or writes to memory or SOUL.md. At most 3 workers at once.`;
 
 const SOUL_MAX = 20 * 1024;
+// Claude Code loads the first 200 lines of the auto memory index; other harnesses get the same here.
+const MEMORY_MAX = 64 * 1024;
+const MEMORY_LINES = 200;
+
+/** MEMORY.md for a harness without Claude Code's auto memory; topic files stay on disk, read on demand. */
+function memoryIndex(home: string) {
+  const text = readRegular(join(home, "memory", "MEMORY.md"), MEMORY_MAX);
+  if (text === null) return "- memory/MEMORY.md was not loaded (missing or over 64 KB): read it before you rely on memory.";
+  const lines = text.trimEnd().split("\n");
+  const cut = lines.length > MEMORY_LINES ? `\n[Only the first ${MEMORY_LINES} lines are shown; read the file for the rest.]` : "";
+  return `Your memory index, memory/MEMORY.md, as it was when this chat opened:\n${lines.slice(0, MEMORY_LINES).join("\n")}${cut}`;
+}
 const ownDelegation = (home: string) => /^##\s+Delegation\b/m.test(readRegular(join(home, "SOUL.md"), SOUL_MAX) ?? "");
 
 function rulesBlock(request: PluginSessionOpenRequest, hb: { home: string; role?: BotRole }) {
+  const parts = roleRules(request, hb);
+  // Claude Code loads memory itself (auto memory); any other harness gets the index from the plugin.
+  return isClaude(request.provider) ? parts.join("\n") : [...parts, "", memoryIndex(hb.home)].join("\n");
+}
+
+function roleRules(request: PluginSessionOpenRequest, hb: { home: string; role?: BotRole }): string[] {
   const marker = readMarker(hb.home);
   const label = marker ? botLabel(marker) : "bot";
   // At the first open of a schedule run the stamp still says "side"; the labels already know.
@@ -72,29 +90,31 @@ function rulesBlock(request: PluginSessionOpenRequest, hb: { home: string; role?
       "- Do the work yourself; do not start other agents (this chat is archived when the run ends).",
       "- If you hit a problem and found the fix, note it where the next run will read it: in the skill that guided this run (its notes), else in memory.",
       "- When nothing needs the owner's attention, reply exactly NO_REPLY.",
-    ].join("\n");
+    ];
   }
   if (role === "worker") {
     return [
       head,
       "- Do the task in your brief. Do not start other agents, and do not edit SOUL.md or memory.",
       '- Final message: the result first in at most 15 lines, or "blocked because X"; put long output in a file and name it.',
-    ].join("\n");
+    ];
   }
+  // The default delegation names a Claude worker model, which only a Claude chat can fill in.
   const rules = ownDelegation(hb.home)
     ? 'Delegation: follow the "## Delegation" section of SOUL.md.'
-    : delegation(marker?.main.model);
-  return [head, MEMORY, "", rules].join("\n");
+    : isClaude(request.provider)
+      ? delegation(marker?.main.model)
+      : "Delegation: do the work yourself; starting Paseo workers is set up for Claude chats only.";
+  return [head, MEMORY, "", rules];
 }
 
 export function registerHooks(server: PluginServerContext) {
-  // Stamp Claude agents created in a bot home (native "New chat", CLI, any client) as side chats.
-  // Other providers stay ordinary agents: no stamp, no rules.
+  // Stamp agents created in a bot home (native "New chat", CLI, any client, any provider) as side chats.
   server.addHook(
     "agent.create.before",
     safe("agent.create.before", async ({ request }) => {
       // A tidy-up's own conversation runs in the home too, but is no bot chat.
-      if (botMetaOf(request.metadata) || request.metadata?.[TIDY_KEY] || !isClaude(request.config.provider)) return;
+      if (botMetaOf(request.metadata) || request.metadata?.[TIDY_KEY]) return;
       const cwd = request.config.cwd;
       if (!cwd || !existsSync(join(cwd, MARKER))) return;
       const marker = readMarker(cwd);
@@ -106,12 +126,12 @@ export function registerHooks(server: PluginServerContext) {
     }),
   );
 
-  // One rules block per interactive open (Claude only, also after a provider switch).
+  // One rules block per interactive open, for any provider (also after a provider switch).
   server.addHook(
     "agent.open.before",
     safe("agent.open.before", async ({ request }) => {
       const hb = botMetaOf(request.metadata);
-      if (!hb || request.purpose === "history" || !isClaude(request.provider)) return;
+      if (!hb || request.purpose === "history") return;
       return {
         ...request,
         appendSystemPrompt: [...(request.appendSystemPrompt ?? []), rulesBlock(request, hb)],
