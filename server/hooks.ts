@@ -64,13 +64,9 @@ const settingsText = (w: MainConfig) => {
 };
 
 const delegation = (w: MainConfig) => `Delegation (a "## Delegation" section in SOUL.md replaces this):
-- The owner authorizes you to start Paseo worker agents for work that fits this rule.
-- Decide before you start. Do it yourself only for a question, a lookup of one or two files in this folder, or a memory or note update.
-- Everything else goes to a worker, especially anything needing a shell command, more than ~3 tool calls, or several sources. Your first tool call is then the Paseo create_agent tool with title "worker: <task>", provider "${w.provider}", ${settingsText(w)}, initialPrompt = the brief, leaving workspaceId and notifyOnFinish unset. Then reply in one sentence saying what you started, and end your turn. Do not wait, poll or sleep.
-- Brief = goal, constraints, done criteria, paths. Tell the worker: final message = the result first in at most 15 lines, or "blocked because X"; long output goes to a file named in that message.
-- The worker's final message arrives later as an agent_finished notice: answer the owner from it and save durable facts to memory yourself. On agent_errored, tell the owner in one line what failed.
-- Never approve a worker's permission request yourself: tell the owner in one line that it waits in Paseo, and end the turn.
-- Never delegate owner decisions or writes to memory or SOUL.md. At most 3 workers at once.`;
+- You may start Paseo worker agents with create_agent. Hand off work that would keep you busy for long (shell work, many steps, several sources) so you stay free to talk; do small things yourself.
+- Pick how to launch with list_profiles: the profile whose notes fit the task. If none fits or none exist, use your own setup: provider "${w.provider}", ${settingsText(w)}. Brief the worker with the goal, what done looks like and the paths involved, tell the owner what you started, and end your turn: its result comes back to you when it finishes.
+- Answer the owner from that result and keep anything durable in memory yourself. Leave a worker's permission requests to the owner.`;
 
 const SOUL_MAX = 20 * 1024;
 // Claude Code loads the first 200 lines of the auto memory index; other harnesses get the same here.
@@ -111,8 +107,8 @@ function roleRules(request: PluginSessionOpenRequest, hb: { home: string; role?:
   if (role === "worker") {
     return [
       head,
-      "- Do the task in your brief. Do not start other agents, and do not edit SOUL.md or memory.",
-      '- Final message: the result first in at most 15 lines, or "blocked because X"; put long output in a file and name it.',
+      "- Do the task in your brief. Leave SOUL.md and memory to the chat that started you.",
+      '- End with the result first, or "blocked because X"; put long output in a file and name it.',
     ];
   }
   const rules = ownDelegation(hb.home) ? 'Delegation: follow the "## Delegation" section of SOUL.md.' : delegation(workerConfig(marker));
