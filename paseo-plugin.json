@@ -1,7 +1,7 @@
 {
   "id": "homebot",
   "name": "Homebot",
-  "description": "Persistent bots in Paseo on any harness (Claude Code, Codex, pi, Antigravity): a bot is a folder with its soul, memory and skills, plus a workspace with one main chat, listed in a Bots sidebar section.",
+  "description": "Persistent bots in Paseo with Claude Code, Codex, pi or Antigravity: a bot is a folder with its soul, memory and skills, plus a workspace with one main chat, listed in a Bots sidebar section.",
   "media": [
     "assets/bot-workspace.png",
     "assets/new-bot.png"
