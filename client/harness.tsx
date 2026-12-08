@@ -8,7 +8,7 @@ import { modelsRpc, providersRpc } from "../shared/rpc";
 
 const DEFAULT = "__default";
 /** Below this width the picker drills down (harnesses, then one harness's models) instead of two columns. */
-const TWO_COLUMNS = 460;
+const TWO_COLUMNS = 400;
 
 type Colors = PluginSurfaceProps["theme"]["colors"];
 type Model = { id: string; label: string; isDefault: boolean; legacy: boolean; thinking: { id: string; label: string }[]; defaultThinking: string | null };
@@ -231,7 +231,7 @@ function ModelMenu({
         <ScrollView style={{ maxHeight: 360 }}>{searchHits()}</ScrollView>
       ) : wide ? (
         <View style={{ flexDirection: "row", height: 360 }}>
-          <ScrollView style={{ width: 200, flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }}>
+          <ScrollView style={{ width: Math.min(200, Math.round(width * 0.36)), flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }}>
             {all.map((p) => harnessRow(p, p.id === browsing, browse(() => setBrowsing(p.id)), false))}
           </ScrollView>
           <ScrollView style={{ flex: 1 }}>
