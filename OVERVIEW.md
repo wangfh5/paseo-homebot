@@ -1,6 +1,8 @@
 # Homebot
 
-Homebot turns a folder into a personal bot that lives in Paseo. A bot is a plain folder (its home) plus a Paseo workspace titled with the bot's name and labelled `bot`; the folder's `icon.svg`, picked when you create the bot, is its icon. The workspace holds one current main chat and any side chats you open in it. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested.
+Homebot gives Paseo personal bots you can see inside. **A bot is a folder, and Paseo opens it as an ordinary workspace**: the file tree shows its soul (`SOUL.md`), skills (`.agents/skills/`) and memory (`memory/`) beside its chats, so nothing about the bot is hidden. **A bot is a Paseo agent**: chats, schedules, workers and notifications are Paseo's own, and Homebot's prompt only steers the bot to orchestrate them. **Memory uses Claude Code's auto-memory layout**, tidied nightly the way Orca does it, so Orca bots move over in a few commands and a Hermes bot can have its new self migrate it. **Slack is optional** (the separate `homebot-channels` plugin), and **the UI is drawn in Paseo's own style**, so bots feel native.
+
+Concretely, a bot is a home folder plus a Paseo workspace titled with the bot's name and labelled `bot`; the folder's `icon.svg` is its icon. The workspace holds one current main chat and any side chats you open in it. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested.
 
 ## How it works
 

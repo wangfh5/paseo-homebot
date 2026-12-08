@@ -1,6 +1,8 @@
 # Homebot
 
-Homebot 把一个文件夹变成住在 Paseo 里的个人 bot。一个 bot 就是一个普通文件夹（它的 home）加上一个以 bot 名字命名、带 `bot` 标签的 Paseo 工作区；文件夹里的 `icon.svg`（新建 bot 时选的）就是它的图标。工作区里有一个当前主对话，以及你在里面开的任意次对话。主对话可以跑在 Claude Code、Codex、pi 或 Antigravity 上；其他 Paseo provider 也能选，但没有测试过。
+Homebot 给 Paseo 带来一种"看得见内部"的个人 bot。**一个 bot 就是一个文件夹，Paseo 把它当作普通工作区打开**：右侧文件树里就是它的灵魂（`SOUL.md`）、技能（`.agents/skills/`）和记忆（`memory/`），和它的对话并排，没有任何藏起来的状态。**一个 bot 就是一个 Paseo agent**：对话、定时任务、worker 和通知都是 Paseo 原生的，Homebot 只在提示词上引导 bot 去编排它们。**记忆沿用 Claude Code 的自动记忆格式**，并像 Orca 一样每晚整理，所以 Orca 的 bot 几条命令就能搬过来，Hermes 的 bot 也可以让新 bot 自己完成迁移。**消息渠道是可选的**（Slack 在单独的 `homebot-channels` 插件里），**界面完全按 Paseo 原生风格绘制**，用起来就像 Paseo 自带的功能。
+
+具体来说，一个 bot 是一个 home 文件夹加上一个以 bot 名字命名、带 `bot` 标签的 Paseo 工作区；文件夹里的 `icon.svg` 就是它的图标。工作区里有一个当前主对话，以及你在里面开的任意次对话。主对话可以跑在 Claude Code、Codex、pi 或 Antigravity 上；其他 Paseo provider 也能选，但没有测试过。
 
 ## 工作方式
 

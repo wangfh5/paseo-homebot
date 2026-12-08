@@ -1,8 +1,9 @@
 {
   "id": "homebot",
   "name": "Homebot",
-  "description": "Persistent bots in Paseo with Claude Code, Codex, pi or Antigravity: a bot is a folder with its soul, memory and skills, plus a workspace with one main chat, listed in a Bots sidebar section.",
+  "description": "Personal bots you can see inside: each bot is a folder opened as a Paseo workspace, with its soul, skills and memory in the file tree. Native Paseo agents, schedules and workers; Claude Code-style memory with nightly tidy-up; runs on Claude Code, Codex, pi or Antigravity.",
   "media": [
+    "assets/bot-files.png",
     "assets/bot-workspace.png",
     "assets/harness.png",
     "assets/new-bot.png"
@@ -14,7 +15,7 @@
   "translations": {
     "zh-CN": {
       "name": "Homebot",
-      "description": "Paseo 里的常驻个人 bot，可用 Claude Code、Codex、pi 或 Antigravity：一个 bot 就是一个装着灵魂、记忆和技能的文件夹，加上一个只有一个主对话的工作区，列在侧边栏的 Bots 分区。"
+      "description": "看得见内部的个人 bot：每个 bot 就是一个文件夹，作为 Paseo 工作区打开，灵魂、技能和记忆都在文件树里。原生 Paseo agent、定时任务和 worker；Claude Code 式记忆并每晚自动整理；可跑在 Claude Code、Codex、pi 或 Antigravity 上。"
     }
   }
 }

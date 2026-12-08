@@ -1,15 +1,19 @@
 # paseo-homebot
 
-A [Paseo](https://paseo.sh) plugin (id `homebot`) for persistent personal bots. A bot is a folder you own (its home: soul, skills and memory in plain files) plus a Paseo workspace with one main chat, listed in a Bots section at the top of the sidebar. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested.
+Personal bots for [Paseo](https://paseo.sh) that you can see inside: **a bot is a folder, opened as a Paseo workspace.** Its soul, skills and memory sit in the file tree on the right, next to its chats.
 
-![Bots sidebar and Bot workspace panel](assets/bot-workspace.png)
+![A bot is an ordinary Paseo workspace: its soul, skills and memory in Files, beside the main chat](assets/bot-files.png)
 
-## Design
+## Why Homebot
 
-- **The folder is the bot.** Soul (`SOUL.md`, linked as `AGENTS.md`), skills (`.agents/skills`) and memory (`memory/MEMORY.md`) are plain files in a folder you can edit, put under git, copy to another host and adopt there.
-- **Paseo does the rest.** Chats, history, workers, schedules and notifications are Paseo's own; workers launch from Paseo agent profiles, recurring work is a Paseo schedule. The plugin only fills the gaps: it tags bot chats, adds a short rules note when one opens, swaps the main chat on request, and draws the sidebar section and the Bot panel.
-- **Memory is the one piece it builds.** A nightly tidy-up, ported from Orca, keeps `MEMORY.md` short and current. Its format is Claude Code's auto memory (one dated fact per line, details in topic files); Claude Code loads it itself, other harnesses get it in the rules note.
-- **Channels are optional.** Slack lives in a separate plugin, [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels), layered on top.
+- **The bot is a folder you can see.** Open a bot and you are in an ordinary Paseo workspace: `SOUL.md`, `.agents/skills/` and `memory/` are right there in Files. Read them, edit them, diff them, put them under git, copy the folder to another host. No hidden database, no opaque agent state.
+- **The bot is a Paseo agent.** Chats, history, schedules, workers, notifications and permissions are Paseo's own, not reimplemented. Homebot's prompt only nudges the bot to orchestrate: hand long work to Paseo workers (picked from your agent profiles) and stay free to talk.
+- **Memory in a format you already know.** One dated fact per line in `MEMORY.md`, details in topic files: Claude Code's auto-memory layout, kept short by a nightly tidy-up ported from Orca, with a diff you can review and undo. Bring your bots along: an Orca bot migrates in a few commands, and a Hermes bot can simply ask its new self to move its persona, memory and skills in.
+- **Any harness.** The main chat runs on Claude Code, Codex, pi or Antigravity; switch it from the panel.
+- **Channels are optional.** A bot is fully usable inside Paseo. Add Slack with the separate [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels) plugin when you want to reach it from your phone.
+- **Looks like Paseo, because it is.** The Bots section, status badges, Bot panel and model picker are drawn with Paseo's own components and patterns; nothing feels bolted on.
+
+![Bot panel: chats, scheduled runs, and last night's memory tidy-up with history and undo](assets/bot-workspace.png)
 
 ```mermaid
 flowchart LR
@@ -107,6 +111,10 @@ mkdir -p .agents && mv skills .agents/skills    # adopt links .claude/skills to 
 4. To let the bot start workers without asking each time, run `claude` once in the home and accept the trust dialog; Claude Code ignores the template's `permissions.allow` in an untrusted folder.
 
 Leave `~/.orca` as it is until the new bot has proven itself.
+
+## Migrating from Hermes (or any other agent)
+
+Create a new bot, then ask it: "Read `~/.hermes` (persona, memory, skills). Fold the persona into `SOUL.md`, turn memory into dated lines in `memory/MEMORY.md` with details in topic files, and copy skills worth keeping into `.agents/skills/`. Show me what you dropped." Keep the old folder until the bot has proven itself.
 
 ## Develop
 
