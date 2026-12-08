@@ -63,7 +63,7 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
   // Unset: the server picks the colour from the new bot's id.
   const [color, setColor] = useState(undefined as number | undefined);
   const [parent, setParent] = useState("");
-  const [harness, setHarness] = useState<{ provider: string; model: string | null }>({ provider: "claude", model: null });
+  const [harness, setHarness] = useState<{ provider: string; model: string | null; thinking: string | null }>({ provider: "claude", model: null, thinking: null });
   const [path, setPath] = useState("");
   const create = useRpc(botCreateRpc);
   const adoptRpc = useRpc(botAdoptRpc);
@@ -76,6 +76,7 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
             glyph,
             provider: harness.provider,
             ...(harness.model ? { model: harness.model } : {}),
+            ...(harness.thinking ? { thinking: harness.thinking } : {}),
             ...(color === undefined ? {} : { color }),
             ...(parent ? { parent } : {}),
           }),
@@ -111,7 +112,7 @@ export function BotFormScreen({ theme, layout, host, params, navigation }: Plugi
           <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Atlas" placeholderTextColor={c.foregroundMuted} />
           <Text style={styles.label}>Main chat</Text>
           <SettingsCard>
-            <HarnessPicker provider={harness.provider} model={harness.model} disabled={submit.isPending} onChange={(provider, model) => setHarness({ provider, model })} />
+            <HarnessPicker provider={harness.provider} model={harness.model} thinking={harness.thinking} colors={c} disabled={submit.isPending} onChange={(provider, model, thinking) => setHarness({ provider, model, thinking })} />
           </SettingsCard>
           <Text style={styles.label}>Icon</Text>
           <View style={styles.icons}>

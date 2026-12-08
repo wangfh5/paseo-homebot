@@ -12,8 +12,8 @@ export interface HomebotJson {
   name: string;
   /** Older bots only; new bots get none. When set it still prefixes chat titles and the rules head. */
   emoji?: string;
-  /** The main chat; workers and Slack chats follow it. `provider` unset means claude; `model` unset means the provider's default; `modeId` unset means `auto` for claude, else the provider's default. */
-  main: { provider?: string; model?: string; modeId?: string };
+  /** The main chat; workers and Slack chats follow it. `provider` unset means claude; `model` unset means the provider's default; `modeId` unset means `auto` for claude, else the provider's default; `thinkingOptionId` unset means the model's default. */
+  main: { provider?: string; model?: string; modeId?: string; thinkingOptionId?: string };
   /** Memory tidy-up; unset means on, every night. `since`: when it was last turned on. */
   tidyUp?: { on: boolean; every?: "night" | "week"; since?: number };
 }

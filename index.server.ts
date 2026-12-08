@@ -58,7 +58,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(providersRpc, async (_input, { paseo }) => listProviders(paseo));
   server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
   server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
-  server.handle(botSetMainRpc, async ({ botId, provider, model }, { paseo }) => setBotMain(paseo, botId, provider, model));
+  server.handle(botSetMainRpc, async ({ botId, provider, model, thinking }, { paseo }) => setBotMain(paseo, botId, provider, model, thinking ?? null));
 
   // Memory tidy-up: the Bot panel's calls, and a timer that needs a Paseo handle outside any call.
   const homeOf = async (paseo: PluginHandlerContext["paseo"], botId: string) => (capture(paseo), (await findBot(paseo, botId)).meta.home);

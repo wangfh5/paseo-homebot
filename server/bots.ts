@@ -107,6 +107,7 @@ export interface MainConfig {
   /** `provider/model`, as the SDK and Paseo's create_agent tool require. */
   provider: string;
   modeId?: string;
+  thinkingOptionId?: string;
 }
 
 const resolvedMains = new Map<string, { key: string; config: MainConfig }>();
@@ -114,7 +115,8 @@ const resolvedMains = new Map<string, { key: string; config: MainConfig }>();
 /**
  * `homebot.json`'s `main` checked against what Paseo lists on this host (before a rotation archives anything):
  * a set `model` must be listed for the provider, unset means its default; a set `modeId` must be one of its
- * modes, and is dropped for a provider without modes (a pi bot keeps working with a leftover `auto`).
+ * modes, and is dropped for a provider without modes (a pi bot keeps working with a leftover `auto`); a set
+ * `thinkingOptionId` must be one of the model's thinking options, and is dropped for a model without any.
  */
 export async function mainConfig(paseo: PaseoApi, marker: HomebotJson): Promise<MainConfig> {
   const id = mainProvider(marker);
@@ -130,7 +132,13 @@ export async function mainConfig(paseo: PaseoApi, marker: HomebotJson): Promise<
       throw new Error(`main.modeId ${JSON.stringify(modeId)} is not a ${id} mode on this host (${modes.map((m) => m.id).join(", ")})`);
     }
   }
-  const config = { provider: `${id}/${pick.id}`, ...(modeId ? { modeId } : {}) };
+  let thinkingOptionId = marker.main.thinkingOptionId;
+  const levels = pick.thinkingOptions ?? [];
+  if (thinkingOptionId && !levels.length) thinkingOptionId = undefined;
+  else if (thinkingOptionId && !levels.some((t) => t.id === thinkingOptionId)) {
+    throw new Error(`main.thinkingOptionId ${JSON.stringify(thinkingOptionId)} is not a thinking option of ${id}/${pick.id} (${levels.map((t) => t.id).join(", ")})`);
+  }
+  const config = { provider: `${id}/${pick.id}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) };
   resolvedMains.set(marker.id, { key: JSON.stringify(marker.main), config });
   return config;
 }
@@ -290,9 +298,9 @@ async function seedAndRegister(
 }
 
 /** `main` for a chosen harness: Claude keeps Auto mode; another provider gets its own default mode. */
-export function mainFor(provider: string, model?: string | null, keepMode?: string): HomebotJson["main"] {
+export function mainFor(provider: string, model?: string | null, keepMode?: string, thinking?: string | null): HomebotJson["main"] {
   const modeId = keepMode ?? (provider === "claude" ? "auto" : undefined);
-  return { provider, ...(model ? { model } : {}), ...(modeId ? { modeId } : {}) };
+  return { provider, ...(model ? { model } : {}), ...(modeId ? { modeId } : {}), ...(thinking ? { thinkingOptionId: thinking } : {}) };
 }
 
 export async function listProviders(paseo: PaseoApi) {
@@ -303,25 +311,33 @@ export async function listProviders(paseo: PaseoApi) {
 export async function listProviderModels(paseo: PaseoApi, provider: string) {
   const { models, error } = await paseo.providers.listModels(provider);
   if (!models?.length) throw new Error(error || `No ${provider} model on this host`);
-  return models.map((m) => ({ id: m.id, label: m.label ?? m.id, isDefault: !!m.isDefault }));
+  return models.map((m) => ({
+    id: m.id,
+    label: m.label ?? m.id,
+    isDefault: !!m.isDefault,
+    legacy: !!m.legacy,
+    thinking: (m.thinkingOptions ?? []).map((t) => ({ id: t.id, label: t.label ?? t.id })),
+    defaultThinking: m.defaultThinkingOptionId ?? m.thinkingOptions?.find((t) => t.isDefault)?.id ?? null,
+  }));
 }
 
 export async function botMain(paseo: PaseoApi, botId: string) {
   const marker = mustMarker((await findBot(paseo, botId)).meta.home);
-  const base = { provider: mainProvider(marker), model: marker.main.model ?? null };
+  const base = { provider: mainProvider(marker), model: marker.main.model ?? null, thinking: marker.main.thinkingOptionId ?? null };
   try {
-    return { ...base, resolved: (await mainConfig(paseo, marker)).provider, error: null };
+    const config = await mainConfig(paseo, marker);
+    return { ...base, resolved: config.provider, resolvedThinking: config.thinkingOptionId ?? null, error: null };
   } catch (error) {
-    return { ...base, resolved: null, error: error instanceof Error ? error.message : String(error) };
+    return { ...base, resolved: null, resolvedThinking: null, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
 /** Checked before it is written, so a bad choice leaves homebot.json as it was. The mode stays only within the same provider. */
-export async function setBotMain(paseo: PaseoApi, botId: string, provider: string, model: string | null) {
+export async function setBotMain(paseo: PaseoApi, botId: string, provider: string, model: string | null, thinking: string | null = null) {
   const { meta } = await findBot(paseo, botId);
   const marker = mustMarker(meta.home);
   const keep = mainProvider(marker) === provider ? marker.main.modeId : undefined;
-  const next = { ...marker, main: mainFor(provider, model, keep) };
+  const next = { ...marker, main: mainFor(provider, model, keep, thinking) };
   const { provider: resolved } = await mainConfig(paseo, next);
   writeMarker(meta.home, next);
   return { resolved };
@@ -329,13 +345,13 @@ export async function setBotMain(paseo: PaseoApi, botId: string, provider: strin
 
 export async function createBot(
   paseo: PaseoApi,
-  input: { name: string; parent?: string; glyph?: IconGlyph; color?: number; provider?: string; model?: string },
+  input: { name: string; parent?: string; glyph?: IconGlyph; color?: number; provider?: string; model?: string; thinking?: string },
 ) {
   const parent = canonical(input.parent || defaultParent());
   const path = join(parent, slugify(input.name));
   assertPlaceable(path);
   // The usual failure (no model for the provider) is caught before anything is written.
-  const marker = newMarker(input.name, mainFor(input.provider ?? "claude", input.model));
+  const marker = newMarker(input.name, mainFor(input.provider ?? "claude", input.model, undefined, input.thinking));
   await mainConfig(paseo, marker);
   // APFS is case-insensitive: "Documents" under ~ is ~/Documents. Never seed templates into a folder in use.
   const fresh = !existsSync(path);

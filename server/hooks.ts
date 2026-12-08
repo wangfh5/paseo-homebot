@@ -54,13 +54,19 @@ function workerConfig(marker: HomebotJson | null): MainConfig {
   if (known) return known;
   const id = mainProvider(marker);
   const modeId = marker.main.modeId ?? (id === "claude" ? "auto" : undefined);
-  return { provider: `${id}/${marker.main.model || `<the default model list_models gives for ${id}>`}`, ...(modeId ? { modeId } : {}) };
+  const thinkingOptionId = marker.main.thinkingOptionId;
+  return { provider: `${id}/${marker.main.model || `<the default model list_models gives for ${id}>`}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) };
 }
+
+const settingsText = (w: MainConfig) => {
+  const parts = [w.modeId && `modeId:"${w.modeId}"`, w.thinkingOptionId && `thinkingOptionId:"${w.thinkingOptionId}"`].filter(Boolean);
+  return parts.length ? `settings {${parts.join(", ")}}` : "no settings";
+};
 
 const delegation = (w: MainConfig) => `Delegation (a "## Delegation" section in SOUL.md replaces this):
 - The owner authorizes you to start Paseo worker agents for work that fits this rule.
 - Decide before you start. Do it yourself only for a question, a lookup of one or two files in this folder, or a memory or note update.
-- Everything else goes to a worker, especially anything needing a shell command, more than ~3 tool calls, or several sources. Your first tool call is then the Paseo create_agent tool with title "worker: <task>", provider "${w.provider}", ${w.modeId ? `settings {modeId:"${w.modeId}"}` : "no settings"}, initialPrompt = the brief, leaving workspaceId and notifyOnFinish unset. Then reply in one sentence saying what you started, and end your turn. Do not wait, poll or sleep.
+- Everything else goes to a worker, especially anything needing a shell command, more than ~3 tool calls, or several sources. Your first tool call is then the Paseo create_agent tool with title "worker: <task>", provider "${w.provider}", ${settingsText(w)}, initialPrompt = the brief, leaving workspaceId and notifyOnFinish unset. Then reply in one sentence saying what you started, and end your turn. Do not wait, poll or sleep.
 - Brief = goal, constraints, done criteria, paths. Tell the worker: final message = the result first in at most 15 lines, or "blocked because X"; long output goes to a file named in that message.
 - The worker's final message arrives later as an agent_finished notice: answer the owner from it and save durable facts to memory yourself. On agent_errored, tell the owner in one line what failed.
 - Never approve a worker's permission request yourself: tell the owner in one line that it waits in Paseo, and end the turn.

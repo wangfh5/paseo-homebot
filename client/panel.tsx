@@ -331,13 +331,16 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
   const data = query.data;
   const { providers, models } = useHarnesses(data?.provider ?? "claude");
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<{ provider: string; model: string | null } | null>(null);
+  const [draft, setDraft] = useState<{ provider: string; model: string | null; thinking: string | null } | null>(null);
   const [saved, setSaved] = useState(false);
-  const current = draft ?? (data ? { provider: data.provider, model: data.model } : null);
-  const changed = !!draft && !!data && (draft.provider !== data.provider || draft.model !== data.model);
+  const current = draft ?? (data ? { provider: data.provider, model: data.model, thinking: data.thinking } : null);
+  const changed = !!draft && !!data && (draft.provider !== data.provider || draft.model !== data.model || draft.thinking !== data.thinking);
   const modelId = data?.resolved ? data.resolved.slice(data.provider.length + 1) : (data?.model ?? null);
   const modelText = (modelId && models.data?.find((m) => m.id === modelId)?.label) ?? modelId ?? "default model";
-  const hint = data ? (data.error ?? `${harnessLabel(providers.data, data.provider)} · ${modelText}`) : "…";
+  const resolvedModel = modelId ? models.data?.find((m) => m.id === modelId) : undefined;
+  const thinkingId = data?.resolvedThinking ?? resolvedModel?.defaultThinking ?? null;
+  const thinkingText = thinkingId ? (resolvedModel?.thinking.find((t) => t.id === thinkingId)?.label ?? thinkingId) : null;
+  const hint = data ? (data.error ?? [harnessLabel(providers.data, data.provider), modelText, thinkingText].filter(Boolean).join(" · ")) : "…";
   const openSheet = () => {
     setDraft(null);
     setSaved(false);
@@ -363,9 +366,11 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
             <HarnessPicker
               provider={current.provider}
               model={current.model}
+              thinking={current.thinking}
+              colors={styles.colors}
               disabled={save.isPending}
-              onChange={(provider, model) => {
-                setDraft({ provider, model });
+              onChange={(provider, model, thinking) => {
+                setDraft({ provider, model, thinking });
                 setSaved(false);
               }}
             />

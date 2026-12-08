@@ -33,7 +33,7 @@ A bot home:
 
 ```
 <home>/
-  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?}, tidyUp?:{on, since?}}; older bots may also carry emoji
+  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?:{on, since?}}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
   .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent

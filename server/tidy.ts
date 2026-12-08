@@ -282,22 +282,23 @@ export function tidyPrompt(memory: string, dir: string, chats: Chat[], today: st
 class Failed extends Error {}
 
 /**
- * The drafting chat runs on the main's provider and model, held to no tools as far as its harness allows:
+ * The drafting chat runs on the main's provider, model and thinking option, held to no tools as far as its harness allows:
  * Claude Code's tool switch, Codex's read-only sandbox with no approvals, Antigravity's plan mode; any other (pi) has only
  * the prompt. homebot writes the files either way, after its checks.
  */
 async function draftConfig(paseo: PaseoApi, marker: HomebotJson) {
-  const { provider } = await mainConfig(paseo, marker);
+  const { provider, thinkingOptionId } = await mainConfig(paseo, marker);
+  const base = { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}) };
   switch (mainProvider(marker)) {
     case "claude":
-      return { provider, modeId: "default", options: { extraArgs: { tools: "" } } };
+      return { ...base, modeId: "default", options: { extraArgs: { tools: "" } } };
     case "codex":
       // Read-only sandbox, and nothing ever asks for approval (a write just fails), so the background run cannot stall.
-      return { provider, options: { sandbox_mode: "read-only", approval_policy: "never", web_search: "disabled" } };
+      return { ...base, options: { sandbox_mode: "read-only", approval_policy: "never", web_search: "disabled" } };
     case "antigravity":
-      return { provider, modeId: "plan" };
+      return { ...base, modeId: "plan" };
     default:
-      return { provider };
+      return base;
   }
 }
 
