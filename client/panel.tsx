@@ -98,10 +98,14 @@ function Dot({ color }: { color: string }) {
   return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }} />;
 }
 
-/** A tappable list row inside a SettingsCard: optional lead, title, muted hint, then a trailing element or a chevron. */
+/**
+ * A list row inside a SettingsCard: optional lead, title, muted hint, then a trailing element or a chevron.
+ * Without `onPress` it is a plain View: on web a disabled Pressable is a disabled <button>, which swallows
+ * clicks on a trailing button inside it (the New of "No main chat").
+ */
 function LinkRow({ title, hint, lead, trailing, onPress, styles }: { title: string; hint?: string; lead?: ReactNode; trailing?: ReactNode; onPress?: () => void; styles: Styles }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${title}`} disabled={!onPress} onPress={onPress} style={styles.row}>
+  const content = (
+    <>
       {lead}
       <View style={styles.rowBody}>
         <Text numberOfLines={1} style={styles.title}>
@@ -110,6 +114,12 @@ function LinkRow({ title, hint, lead, trailing, onPress, styles }: { title: stri
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
       {trailing ?? (onPress ? <Icon name="ChevronRight" size={16} color={styles.muted} /> : null)}
+    </>
+  );
+  if (!onPress) return <View style={styles.row}>{content}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${title}`} onPress={onPress} style={styles.row}>
+      {content}
     </Pressable>
   );
 }
