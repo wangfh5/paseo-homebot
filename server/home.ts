@@ -16,6 +16,19 @@ export interface HomebotJson {
   main: { provider?: string; model?: string; modeId?: string; thinkingOptionId?: string };
   /** Memory tidy-up; unset means on, every night. `since`: when it was last turned on. */
   tidyUp?: { on: boolean; every?: "night" | "week"; since?: number };
+  /** Channel side-chat settings; `archiveAfterHours` unset means 72 (3 days), `null` means off. */
+  channels?: { archiveAfterHours?: number | null };
+}
+
+export const DEFAULT_CHANNEL_ARCHIVE_HOURS = 72;
+
+/** Channel side-chat idle archive threshold in hours, or `null` when turned off. */
+export function channelArchiveHours(marker: HomebotJson): number | null {
+  const raw = marker.channels?.archiveAfterHours;
+  if (raw === undefined) return DEFAULT_CHANNEL_ARCHIVE_HOURS;
+  if (raw === null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw > 0 ? raw : null;
+  return DEFAULT_CHANNEL_ARCHIVE_HOURS;
 }
 
 export const MARKER = "homebot.json";

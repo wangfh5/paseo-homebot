@@ -26,10 +26,12 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   type TidyStatus,
+  botChannelsRpc,
   botMainRpc,
   botMetaOf,
   botNewMainRpc,
   botRetireRpc,
+  botSetChannelsRpc,
   botSetMainRpc,
   tidyNowRpc,
   tidySetRpc,
@@ -414,6 +416,75 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
   );
 }
 
+const ARCHIVE_PRESETS: ReadonlyArray<{ hours: number | null; label: string }> = [
+  { hours: 12, label: "12h" },
+  { hours: 24, label: "1d" },
+  { hours: 72, label: "3d" },
+  { hours: 168, label: "7d" },
+  { hours: null, label: "Off" },
+];
+
+function archiveLabel(hours: number | null) {
+  if (hours === null) return "Off";
+  return hours >= 24 && hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
+}
+
+/** Auto-archive idle channel side chats (Slack and future channels); manual side chats are untouched. */
+function ChannelArchive({ botId, styles }: { botId: string; styles: Styles }) {
+  const fetch = useRpc(botChannelsRpc);
+  const query = useQuery({ queryKey: ["homebot.channels", botId], queryFn: () => fetch({ botId }) });
+  const save = useMutation({ mutationFn: useRpc(botSetChannelsRpc), onSuccess: () => void query.refetch() });
+  const [open, setOpen] = useState(false);
+  const current = query.data?.archiveAfterHours;
+  const error = query.error ?? save.error;
+  return (
+    <>
+      <Disclosure
+        label={`Auto-archive channel chats${current !== undefined ? ` · ${archiveLabel(current)}` : ""}`}
+        open={open}
+        onToggle={() => setOpen(!open)}
+        styles={styles}
+      />
+      {open ? (
+        <>
+          <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+            <Text style={styles.hint}>Idle chats from Slack and other channels (manual side chats stay open)</Text>
+          </View>
+          <View style={styles.segments}>
+            {ARCHIVE_PRESETS.map(({ hours, label }, i) => {
+              const selected = current === hours;
+              return (
+                <Pressable
+                  key={label}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  disabled={save.isPending || selected || current === undefined}
+                  onPress={() => save.mutate({ botId, archiveAfterHours: hours })}
+                  style={{
+                    flex: 1,
+                    alignItems: "center",
+                    paddingVertical: 6,
+                    backgroundColor: selected ? styles.selected : "transparent",
+                    borderLeftWidth: i ? 1 : 0,
+                    borderLeftColor: styles.colors.border,
+                  }}
+                >
+                  <Text style={[styles.hint, selected && { color: styles.title.color, fontWeight: "500" }]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {error ? (
+            <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+              <Text style={styles.error}>{String(error.message ?? error)}</Text>
+            </View>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => makeStyles(theme, layout.compact), [theme, layout.compact]);
   const hb = useWorkspace(workspaceId, (ws) => botMetaOf(ws.metadata));
@@ -496,6 +567,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
             </Text>
           </View>
           <SettingsAction label="Slack" hint="The bot's Slack channel tab" error={slackError || null} actionLabel="Open" onPress={openSlack} />
+          <ChannelArchive botId={botId} styles={styles} />
         </SettingsCard>
       </SettingsSection>
       <SettingsCard>

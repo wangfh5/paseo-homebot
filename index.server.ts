@@ -1,6 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import {
   adoptBot,
+  botChannels,
   botMain,
   createBot,
   ensureMain,
@@ -9,6 +10,7 @@ import {
   listProviders,
   newMain,
   retireBot,
+  setBotChannels,
   setBotMain,
   setNotifications,
   syncBots,
@@ -18,11 +20,13 @@ import { registerHooks } from "./server/hooks";
 import { setTidy, startTidyTimer, tidyNow, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
+  botChannelsRpc,
   botCreateRpc,
   botMainRpc,
   botNewMainRpc,
   botOpenMainRpc,
   botRetireRpc,
+  botSetChannelsRpc,
   botSetMainRpc,
   botSyncRpc,
   modelsRpc,
@@ -59,6 +63,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
   server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
   server.handle(botSetMainRpc, async ({ botId, provider, model, thinking }, { paseo }) => setBotMain(paseo, botId, provider, model, thinking ?? null));
+  server.handle(botChannelsRpc, async ({ botId }, { paseo }) => botChannels(paseo, botId));
+  server.handle(botSetChannelsRpc, async ({ botId, archiveAfterHours }, { paseo }) => setBotChannels(paseo, botId, archiveAfterHours));
 
   // Memory tidy-up: the Bot panel's calls, and a timer that needs a Paseo handle outside any call.
   const homeOf = async (paseo: PluginHandlerContext["paseo"], botId: string) => (capture(paseo), (await findBot(paseo, botId)).meta.home);

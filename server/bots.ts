@@ -11,6 +11,7 @@ import {
   assertPlaceable,
   botLabel,
   canonical,
+  channelArchiveHours,
   defaultParent,
   newBotId,
   mainProvider,
@@ -341,6 +342,19 @@ export async function setBotMain(paseo: PaseoApi, botId: string, provider: strin
   const { provider: resolved } = await mainConfig(paseo, next);
   writeMarker(meta.home, next);
   return { resolved };
+}
+
+export async function botChannels(paseo: PaseoApi, botId: string) {
+  const marker = mustMarker((await findBot(paseo, botId)).meta.home);
+  return { archiveAfterHours: channelArchiveHours(marker) };
+}
+
+export async function setBotChannels(paseo: PaseoApi, botId: string, archiveAfterHours: number | null) {
+  const { meta } = await findBot(paseo, botId);
+  const marker = mustMarker(meta.home);
+  const next: HomebotJson = { ...marker, channels: { ...(marker.channels ?? {}), archiveAfterHours } };
+  writeMarker(meta.home, next);
+  return { archiveAfterHours: channelArchiveHours(next) };
 }
 
 export async function createBot(

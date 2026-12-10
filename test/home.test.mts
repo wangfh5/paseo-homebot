@@ -17,7 +17,7 @@ registerHooks({
     }
   },
 });
-const { newMarker, seedHome } = await import("../server/home.ts");
+const { DEFAULT_CHANNEL_ARCHIVE_HOURS, channelArchiveHours, newMarker, seedHome } = await import("../server/home.ts");
 
 const tmpHome = () => mkdtempSync(join(tmpdir(), "homebot-home-"));
 const linkOf = (path: string) => (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null);
@@ -68,4 +68,14 @@ test("an existing AGENTS.md or .agents/skills is left alone", () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("channelArchiveHours defaults to 72, supports positive hours and null/<=0 for off", () => {
+  const base = newMarker("Atlas");
+  assert.equal(channelArchiveHours(base), DEFAULT_CHANNEL_ARCHIVE_HOURS);
+  assert.equal(channelArchiveHours({ ...base, channels: {} }), 72);
+  assert.equal(channelArchiveHours({ ...base, channels: { archiveAfterHours: 12 } }), 12);
+  assert.equal(channelArchiveHours({ ...base, channels: { archiveAfterHours: null } }), null);
+  assert.equal(channelArchiveHours({ ...base, channels: { archiveAfterHours: 0 } }), null);
+  assert.equal(channelArchiveHours({ ...base, channels: { archiveAfterHours: -5 } }), null);
 });

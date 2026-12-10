@@ -70,6 +70,19 @@ export const botSetMainRpc = defineRpc({
   output: z.object({ resolved: z.string() }),
 });
 
+/** Channel side-chat settings from homebot.json (`archiveAfterHours`: positive hours, or null when off). */
+export const botChannelsRpc = defineRpc({
+  name: "bot.channels",
+  input: botRef,
+  output: z.object({ archiveAfterHours: z.number().positive().nullable() }),
+});
+
+export const botSetChannelsRpc = defineRpc({
+  name: "bot.channels.set",
+  input: z.object({ botId: z.string(), archiveAfterHours: z.number().positive().nullable() }),
+  output: z.object({ archiveAfterHours: z.number().positive().nullable() }),
+});
+
 export const botAdoptRpc = defineRpc({
   name: "bot.adopt",
   input: z.object({ path: z.string().trim().min(1) }),
