@@ -2,22 +2,27 @@
 // staging workspace, runs a background agent to consolidate and rewrite topic wikis + MEMORY.md,
 // validates safety rails & concurrency, saves a full-directory snapshot, and commits atomically.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { botMetaOf } from "../shared/rpc";
 import type { TidyFileChange, TidyStatus, TidySummary } from "../shared/rpc";
 import { FLUSH_PROMPT, listWorkspaces, mainConfig } from "./bots";
 import {
   DREAM_CHATS,
+  DREAM_FAILURES,
   type DreamChat,
+  type Staging,
   cleanupStaging,
   dreamPrompt,
   ensureTidyLog,
   extractNote,
+  hashMemoryTree,
   prepareStaging,
   pruneSnapshots,
   restoreSnapshot,
   saveSnapshot,
+  snapshotExists,
+  snapshotPath,
   syncMemoryTree,
   validateDream,
 } from "./dream";
@@ -59,6 +64,8 @@ interface Row {
   change: Change;
   /** Snapshot ID under <home>/.homebot/snapshots/ holding the pre-change memory/ tree. */
   snapshotId?: string;
+  /** Content hash of memory/ right after this row was applied, to detect later edits. */
+  afterHash?: string;
   /** Non-MEMORY.md files added, updated, or removed under memory/. */
   files?: TidyFileChange[];
   /** Concise note from the consolidation run. */
@@ -217,11 +224,11 @@ async function dreamConfig(paseo: PaseoApi, marker: HomebotJson) {
   const base = { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}) };
   switch (mainProvider(marker)) {
     case "claude":
-      return { ...base, modeId: "acceptEdits", options: { extraArgs: { tools: "Read,Edit,Write,Glob,Grep" } } };
+      return { ...base, modeId: "acceptEdits", options: { extraArgs: { tools: "Read,Edit,Write,Glob,Grep", disallowedTools: "mcp__*" } } };
     case "codex":
       return { ...base, options: { sandbox_mode: "workspace-write", approval_policy: "never", web_search: "disabled" } };
     case "antigravity":
-      return { ...base, modeId: "full-access" };
+      return { ...base, modeId: "accept-edits" };
     default:
       return base;
   }
@@ -259,10 +266,9 @@ async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagi
 }
 
 function pinnedSnapshots(history: readonly Row[]): Set<string> {
-  const undone = new Set(history.flatMap((r) => (r.of ? [r.of] : [])));
   const ids = new Set<string>();
   for (const r of history.slice(-10)) {
-    if (r.snapshotId && !undone.has(r.id)) ids.add(r.snapshotId);
+    if (r.snapshotId) ids.add(r.snapshotId);
   }
   return ids;
 }
@@ -270,6 +276,7 @@ function pinnedSnapshots(history: readonly Row[]): Set<string> {
 interface AppliedDream {
   changed: boolean;
   rowId: string;
+  afterHash?: string;
   made: Change;
   files: TidyFileChange[];
   note: string;
@@ -302,33 +309,45 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
   const slept = () => Date.now() - startedAt - (performance.now() - awake) > 60_000;
   let outcome: Partial<Run>;
   let done: AppliedDream | null = null;
-  const staging = prepareStaging(home, botId, chats);
+  let staging: Staging | undefined;
   try {
+    staging = prepareStaging(home, botId, chats);
+    const rowId = randomUUID();
+    // Save a pre-run backup snapshot before launching the agent so even an aborted/refused run is recoverable.
+    saveSnapshot(home, rowId, staging.beforeFiles);
     const today = dateOf(startedAt);
     const prompt = dreamPrompt(home, staging, today);
     const reply = await runDreamAgent(paseo, botId, home, staging.dir, prompt);
     const validated = validateDream(home, staging);
     if ("refused" in validated) throw new Failed(validated.refused);
     const { result } = validated;
-    const rowId = randomUUID();
     const note = extractNote(reply);
+    let afterHash: string | undefined;
     if (result.changed) {
-      ensureTidyLog(staging.beforeFiles, result.candidate, {
-        today,
-        chats: chats.length,
-        added: result.memoryDiff.added.length,
-        removed: result.memoryDiff.removed.length,
-        files: result.files,
-        note,
-      });
-      saveSnapshot(home, rowId, staging.beforeFiles);
+      ensureTidyLog(
+        staging.beforeFiles,
+        result.candidate,
+        {
+          today,
+          chats: chats.length,
+          added: result.memoryDiff.added.length,
+          removed: result.memoryDiff.removed.length,
+          files: result.files,
+          note,
+        },
+        staging.skippedPaths,
+      );
       syncMemoryTree(home, result.candidate, staging.beforeFiles);
+      afterHash = hashMemoryTree(join(home, "memory"));
+    } else {
+      rmSync(snapshotPath(home, rowId), { recursive: true, force: true });
     }
     const beforeArchiveFacts = facts(staging.beforeFiles.get("archive.md") ?? "").length;
     const afterArchiveFacts = facts(result.candidate.get("archive.md") ?? "").length;
     done = {
       changed: result.changed,
       rowId,
+      afterHash,
       made: result.memoryDiff,
       files: result.files,
       note,
@@ -348,9 +367,12 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
   } catch (error) {
     if (!(error instanceof Failed)) console.error(`[homebot] tidy-up ${botId} failed:`, error);
     const message = error instanceof Failed ? error.message : "The tidy-up could not be applied.";
-    outcome = slept() ? { error: "The host slept during the tidy-up; it tries again.", asleep: true } : { error: message };
+    const transient = slept() || message === DREAM_FAILURES.concurrentChange;
+    outcome = slept()
+      ? { error: "The host slept during the tidy-up; it tries again.", asleep: true }
+      : { error: message, ...(transient ? { asleep: true } : {}) };
   } finally {
-    cleanupStaging(staging.dir);
+    if (staging) cleanupStaging(staging.dir);
   }
   const state2 = updateState(home, botId, (s) => {
     const r = s.runs.find((x) => x.id === run.id);
@@ -366,13 +388,14 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
       by: "tidy-up",
       change: done.made,
       snapshotId: done.rowId,
+      ...(done.afterHash ? { afterHash: done.afterHash } : {}),
       files: done.files,
       ...(done.note ? { note: done.note } : {}),
     };
     s.history.push(row);
     s.last = { at: Date.now(), tookMs: Date.now() - startedAt, chats: chats.length, rowId: row.id, ...done.summary };
   });
-  if (done?.changed) pruneSnapshots(home, pinnedSnapshots(state2.history));
+  pruneSnapshots(home, pinnedSnapshots(state2.history));
   console.log(
     `[homebot] tidy-up ${botId}: ${outcome.error ?? `${chats.length} chats, +${done?.made.added.length ?? 0} −${done?.made.removed.length ?? 0}, ${done?.files.length ?? 0} files`}`,
   );
@@ -438,6 +461,8 @@ export function tidyStatus(botId: string, home: string): TidyStatus {
   const state = readState(home);
   const run = state.runs.findLast((r) => r.endedAt !== undefined);
   const undone = new Set(state.history.flatMap((r) => (r.of ? [r.of] : [])));
+  const latest = state.history.at(-1);
+  const liveHash = hashMemoryTree(join(home, "memory"));
   return {
     on: setting.on,
     every: setting.every,
@@ -448,17 +473,36 @@ export function tidyStatus(botId: string, home: string): TidyStatus {
     history: state.history
       .slice(-10)
       .reverse()
-      .map((r) => ({
-        id: r.id,
-        at: r.at,
-        by: r.by ?? "tidy-up",
-        added: r.change.added.map((l) => l.line),
-        removed: r.change.removed.map((l) => l.line),
-        undone: undone.has(r.id),
-        ...(r.note ? { note: r.note } : {}),
-        ...(r.files?.length ? { files: r.files } : {}),
-        ...(r.snapshotId ? { snapshot: true } : {}),
-      })),
+      .map((r) => {
+        if (r.snapshotId) {
+          const hasSnap = snapshotExists(home, r.snapshotId);
+          const atSnapshot = hasSnap && latest?.by === "undo" && latest.of === r.id && latest.afterHash === liveHash;
+          const overwritesNewer = hasSnap && (r.id !== latest?.id || !r.afterHash || r.afterHash !== liveHash);
+          return {
+            id: r.id,
+            at: r.at,
+            by: r.by ?? "tidy-up",
+            added: r.change.added.map((l) => l.line),
+            removed: r.change.removed.map((l) => l.line),
+            undone: false,
+            ...(r.note ? { note: r.note } : {}),
+            ...(r.files?.length ? { files: r.files } : {}),
+            ...(hasSnap ? { snapshot: true } : { snapshotExpired: true }),
+            ...(atSnapshot ? { atSnapshot: true } : {}),
+            ...(overwritesNewer ? { overwritesNewer: true } : {}),
+          };
+        }
+        return {
+          id: r.id,
+          at: r.at,
+          by: r.by ?? "tidy-up",
+          added: r.change.added.map((l) => l.line),
+          removed: r.change.removed.map((l) => l.line),
+          undone: undone.has(r.id),
+          ...(r.note ? { note: r.note } : {}),
+          ...(r.files?.length ? { files: r.files } : {}),
+        };
+      }),
   };
 }
 
@@ -474,17 +518,24 @@ export async function tidyNow(paseo: PaseoApi, botId: string, home: string) {
  * `.homebot/snapshots/<snapshotId>/`, saving a backup snapshot so Undo itself can be undone).
  * Falls back to Orca's line-level Undo on MEMORY.md for legacy rows created before snapshots.
  */
-export function tidyUndo(botId: string, home: string, rowId: string) {
+export async function tidyUndo(paseo: PaseoApi, botId: string, home: string, rowId: string) {
   if (active.has(botId)) throw new Error("A tidy-up is running; undo when it is done.");
+  if (await busy(paseo, botId)) throw new Error("A chat of this bot is working; try again when it is idle.");
   const rows = readState(home).history;
   const index = rows.findIndex((r) => r.id === rowId);
   const row = rows[index];
   if (!row) throw new Error("That change is no longer in the history.");
-  if (rows.some((r) => r.of === rowId)) throw new Error("Already undone.");
 
   if (row.snapshotId) {
+    if (!snapshotExists(home, row.snapshotId)) throw new Error("The snapshot for this change has expired.");
+    const latest = rows.at(-1);
+    const liveHash = hashMemoryTree(join(home, "memory"));
+    if (latest?.by === "undo" && latest.of === rowId && latest.afterHash === liveHash) {
+      throw new Error("Already restored to this snapshot.");
+    }
     const undoId = randomUUID();
     const restored = restoreSnapshot(home, row.snapshotId, undoId);
+    const afterHash = hashMemoryTree(join(home, "memory"));
     const made = diff(restored.beforeMemory, restored.afterMemory);
     const state2 = updateState(home, botId, (s) => {
       s.history.push({
@@ -494,12 +545,15 @@ export function tidyUndo(botId: string, home: string, rowId: string) {
         of: rowId,
         change: made,
         snapshotId: undoId,
+        afterHash,
         files: restored.files,
       });
     });
     pruneSnapshots(home, pinnedSnapshots(state2.history));
     return { ok: true as const };
   }
+
+  if (rows.some((r) => r.of === rowId)) throw new Error("Already undone.");
 
   const later = new Set(rows.slice(index + 1).flatMap((r) => [...r.change.added, ...r.change.removed].flatMap((l) => keyOf(l.line) ?? [])));
   const file = join(home, "memory", "MEMORY.md");

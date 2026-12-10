@@ -210,7 +210,14 @@ const tidyStatus = z.object({
       undone: z.boolean(),
       note: z.string().optional(),
       files: z.array(tidyFileChange).optional(),
+      /** Full-directory snapshot exists on disk and can be restored. */
       snapshot: z.boolean().optional(),
+      /** Row originally saved a snapshot that has since been pruned from disk. */
+      snapshotExpired: z.boolean().optional(),
+      /** Live memory/ already matches the snapshot restored by this row. */
+      atSnapshot: z.boolean().optional(),
+      /** Restoring this snapshot will replace newer tidy-ups or edits made since this row. */
+      overwritesNewer: z.boolean().optional(),
     }),
   ),
 });

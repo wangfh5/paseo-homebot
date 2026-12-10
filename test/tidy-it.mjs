@@ -11,7 +11,8 @@ const CLIENT = join(PLUGIN, "node_modules/@getpaseo/client/dist");
 const TMP = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const ROOT = `${TMP}/hb-tidy-it-${process.pid}`;
 const PH = `${ROOT}/ph`;
-const MODEL = process.env.IT_MODEL || "claude-haiku-4-5";
+const PROVIDER = process.env.IT_PROVIDER || "claude";
+const MODEL = process.env.IT_MODEL || (PROVIDER === "antigravity" ? "gemini-4-neon" : "claude-haiku-4-5");
 
 const port = await new Promise((r) => {
   const s = createServer().listen(0, "127.0.0.1", () => {
@@ -89,7 +90,7 @@ try {
     bot = await rpc("bot.create", { name: "Tidy Bot", parent: `${ROOT}/bots` });
     home = (await paseo.workspaces.ref(bot.workspaceId).refresh()).metadata.homebot.home;
     const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
-    writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, model: MODEL } }, null, 2));
+    writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, provider: PROVIDER, model: MODEL, modeId: PROVIDER === "antigravity" ? "full-access" : "auto" } }, null, 2));
     const seeded = readFileSync(`${home}/memory/MEMORY.md`, "utf8");
     assert(seeded === "# Memory\n\nOne line per fact, newest first. Longer notes go in memory/<topic>.md.\n", `new bot's MEMORY.md: ${JSON.stringify(seeded)}`);
     writeFileSync(`${home}/memory/MEMORY.md`, SEED);
@@ -101,7 +102,7 @@ try {
     const quiet = "Reply with exactly OK. Do not use any tools and do not edit any file.";
     const r1 = await paseo.agents.ref(main).run(`I moved from Kyoto to Osaka last week. ${quiet}`, { timeoutMs: 120_000 });
     assert(r1.status === "idle", `main turn: ${r1.status} ${r1.error}`);
-    const side = await paseo.workspaces.ref(bot.workspaceId).agents.create({ config: { provider: `claude/${MODEL}`, modeId: "default" }, title: "[Slack] DM" });
+    const side = await paseo.workspaces.ref(bot.workspaceId).agents.create({ config: { provider: `${PROVIDER}/${MODEL}`, modeId: "default" }, title: "[Slack] DM" });
     const r2 = await side.run(`${FRAME}\n\n${quiet}`, { timeoutMs: 120_000 });
     assert(r2.status === "idle", `side turn: ${r2.status} ${r2.error}`);
     assert(memory() === SEED, "a chat edited MEMORY.md");
@@ -158,15 +159,20 @@ try {
   await check("T3 Snapshot Undo: restores the entire memory/ directory cleanly and supports Undo-of-Undo", async () => {
     const s = await status();
     const row = s.history[0];
-    assert(row.snapshot, "expected snapshot-backed history row");
+    assert(row.snapshot && !row.overwritesNewer, `expected fresh snapshot row: ${JSON.stringify(row)}`);
+    const tidiedMemory = memory();
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id });
     assert(memory() === SEED, `Undo did not restore original MEMORY.md:\n${memory()}`);
     assert(!existsSync(`${home}/memory/tidy-log.md`), "Undo did not remove newly created tidy-log.md");
     const after = await status();
-    assert(after.history[0].by === "undo" && after.history[0].snapshot && after.history.find((r) => r.id === row.id)?.undone, `history: ${JSON.stringify(after.history)}`);
+    assert(after.history[0].by === "undo" && after.history[0].snapshot && after.history.find((r) => r.id === row.id)?.atSnapshot, `history: ${JSON.stringify(after.history)}`);
     let again = "";
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id }).catch((e) => (again = String(e.message ?? e)));
-    assert(/Already undone/.test(again), "a second Undo was not refused");
+    assert(/Already restored/.test(again), `a second immediate Restore was not refused: ${again}`);
+    // Undo the Restore (redo) using the backup snapshot created on the Restored row
+    await rpc("bot.tidy.undo", { botId: bot.botId, rowId: after.history[0].id });
+    assert(memory() === tidiedMemory, "Undo-of-Restore did not bring back tidied MEMORY.md");
+    assert(existsSync(`${home}/memory/tidy-log.md`), "Undo-of-Restore did not bring back tidy-log.md");
   });
 
   await check("T4 the switch and the cadence are kept in homebot.json", async () => {

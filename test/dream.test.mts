@@ -24,11 +24,13 @@ const {
   dreamPrompt,
   ensureTidyLog,
   extractNote,
+  hashMemoryTree,
   prepareStaging,
   pruneSnapshots,
   readMemoryTree,
   restoreSnapshot,
   saveSnapshot,
+  snapshotExists,
   snapshotPath,
   syncMemoryTree,
   validateDream,
@@ -142,7 +144,7 @@ test("validateDream accepts rewritten wikis, new topics, marker deletions, refre
   }
 });
 
-test("validateDream treats tidy-log.md-only edits as a no-op", () => {
+test("validateDream treats tidy-log.md-only edits and untouched seeded MEMORY.md as no-ops", () => {
   const home = makeHome();
   const stageDir = mkdtempSync(join(tmpdir(), "homebot-stage-"));
   try {
@@ -154,6 +156,19 @@ test("validateDream treats tidy-log.md-only edits as a no-op", () => {
   } finally {
     cleanupStaging(stageDir);
     rmSync(home, { recursive: true, force: true });
+  }
+
+  // Fresh home without MEMORY.md: untouched seed must not be reported as changed.
+  const emptyHome = mkdtempSync(join(tmpdir(), "homebot-empty-"));
+  const stageDir2 = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+  try {
+    const staging = prepareStaging(emptyHome, "bot-empty", [], stageDir2);
+    const validated = validateDream(emptyHome, staging);
+    assert.ok("result" in validated, JSON.stringify(validated));
+    assert.equal(validated.result.changed, false);
+  } finally {
+    cleanupStaging(stageDir2);
+    rmSync(emptyHome, { recursive: true, force: true });
   }
 });
 
@@ -297,7 +312,10 @@ test("snapshots restore the entire memory/ directory atomically and support Undo
   const home = makeHome();
   try {
     const before = readMemoryTree(join(home, "memory"));
+    const beforeHash = hashMemoryTree(join(home, "memory"));
+    assert.equal(snapshotExists(home, "snap-1"), false);
     saveSnapshot(home, "snap-1", before);
+    assert.equal(snapshotExists(home, "snap-1"), true);
 
     // Apply a multi-file consolidation
     const after = new Map(before);
@@ -306,12 +324,14 @@ test("snapshots restore the entire memory/ directory atomically and support Undo
     after.set("release.md", "# Release\n- Steps.\n");
     after.delete("old-notes.md");
     syncMemoryTree(home, after, before);
+    assert.notEqual(hashMemoryTree(join(home, "memory")), beforeHash);
 
     assert.equal(existsSync(join(home, "memory", "release.md")), true);
     assert.equal(existsSync(join(home, "memory", "old-notes.md")), false);
 
     // Restore snap-1 (saving current state under snap-undo)
     const restored = restoreSnapshot(home, "snap-1", "snap-undo");
+    assert.equal(hashMemoryTree(join(home, "memory")), beforeHash);
     assert.deepEqual(readMemoryTree(join(home, "memory")), before);
     assert.equal(existsSync(join(home, "memory", "release.md")), false);
     assert.equal(existsSync(join(home, "memory", "old-notes.md")), true);
@@ -337,5 +357,96 @@ test("snapshots restore the entire memory/ directory atomically and support Undo
     assert.equal(existsSync(snapshotPath(home, "snap-undo")), false); // pruned
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("regression: chat export strictly respects 160 KB total budget (no slice(-0) overflow)", () => {
+  const home = makeHome();
+  const stageDir = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+  try {
+    const big = "x".repeat(60_000);
+    const chats = Array.from({ length: 9 }, (_, i) => ({
+      title: `Chat ${i + 1}`,
+      lines: [{ by: "owner" as const, text: big }],
+    }));
+    const staging = prepareStaging(home, "bot-1", chats, stageDir);
+    // 6 * 24_000 + 1 * 16_000 = 160_000 -> stops at 7 chats, never writes chat 8!
+    assert.equal(staging.chatCount, 7);
+    assert.equal(existsSync(join(staging.chatsDir, "08-chat-8.md")), false);
+  } finally {
+    cleanupStaging(stageDir);
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("regression: case-only rename on APFS preserves the renamed file, and live symlinks / oversized files are protected", () => {
+  // 1. Case-only rename (Hosts.md -> hosts.md)
+  const home = mkdtempSync(join(tmpdir(), "homebot-case-"));
+  try {
+    mkdirSync(join(home, "memory"), { recursive: true });
+    writeFileSync(join(home, "memory", "MEMORY.md"), "# Memory\n- 2026-12-10 Fact.\n");
+    writeFileSync(join(home, "memory", "Hosts.md"), "# Hosts\n- Mac mini.\n");
+    const before = readMemoryTree(join(home, "memory"));
+    const target = new Map(before);
+    target.delete("Hosts.md");
+    target.set("hosts.md", "# Hosts\n- Mac mini & Ubuntu.\n");
+    syncMemoryTree(home, target, before);
+    const after = readMemoryTree(join(home, "memory"));
+    assert.ok(after.has("hosts.md"), `expected hosts.md to survive rename: ${[...after.keys()]}`);
+    assert.match(after.get("hosts.md")!, /Ubuntu/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+
+  // 2. Live symlinked folder inside memory/ cannot be written through
+  const home2 = makeHome();
+  const external = mkdtempSync(join(tmpdir(), "homebot-ext-"));
+  const stageDir2 = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+  try {
+    symlinkSync(external, join(home2, "memory", "linked"));
+    const staging = prepareStaging(home2, "bot-2", [], stageDir2);
+    mkdirSync(join(staging.memoryDir, "linked"), { recursive: true });
+    writeFileSync(join(staging.memoryDir, "linked", "escape.md"), "# Escaped\n");
+    const v = validateDream(home2, staging);
+    assert.ok("refused" in v && v.refused === DREAM_FAILURES.protectedPath, JSON.stringify(v));
+    assert.equal(existsSync(join(external, "escape.md")), false);
+  } finally {
+    cleanupStaging(stageDir2);
+    rmSync(home2, { recursive: true, force: true });
+    rmSync(external, { recursive: true, force: true });
+  }
+
+  // 3. Oversized (>256 KB) live archive.md cannot be overwritten by a small staged archive.md
+  const home3 = makeHome();
+  const stageDir3 = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+  try {
+    writeFileSync(join(home3, "memory", "archive.md"), `# Archive\n${"a".repeat(300_000)}\n`);
+    const staging = prepareStaging(home3, "bot-3", [], stageDir3);
+    writeFileSync(join(staging.memoryDir, "archive.md"), "# Archive\n- Tiny replacement.\n");
+    const v = validateDream(home3, staging);
+    assert.ok("refused" in v && v.refused === DREAM_FAILURES.protectedPath, JSON.stringify(v));
+  } finally {
+    cleanupStaging(stageDir3);
+    rmSync(home3, { recursive: true, force: true });
+  }
+
+  // 4. homebot.json updates during a run do not trigger outsideTouched, and tidy-log.md truncation is refused
+  const home4 = makeHome();
+  const stageDir4 = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+  try {
+    writeFileSync(join(home4, "homebot.json"), JSON.stringify({ id: "b1", name: "Bot", main: { provider: "claude" } }));
+    writeFileSync(join(home4, "memory", TIDY_LOG), `# Memory Tidy Log\n\n## 2026-12-10\n- Detailed prior entry 1.\n- Detailed prior entry 2.\n`);
+    const staging = prepareStaging(home4, "bot-4", [], stageDir4);
+    writeFileSync(join(home4, "homebot.json"), JSON.stringify({ id: "b1", name: "Bot", main: { provider: "claude" }, tidyUp: { on: false } }));
+    // Updating homebot.json alone is allowed
+    let v = validateDream(home4, staging);
+    assert.ok("result" in v, JSON.stringify(v));
+    // Truncating tidy-log.md is refused
+    writeFileSync(join(staging.memoryDir, TIDY_LOG), "# Log\n");
+    v = validateDream(home4, staging);
+    assert.ok("refused" in v && v.refused === DREAM_FAILURES.logShrank, JSON.stringify(v));
+  } finally {
+    cleanupStaging(stageDir4);
+    rmSync(home4, { recursive: true, force: true });
   }
 });

@@ -2,7 +2,7 @@
 // four-phase consolidation prompt, post-run safety validation, atomic commit, and full-directory
 // snapshot Undo. Pure filesystem/text helpers using only sibling `./memory-lines`.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ARCHIVE, type Change, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, diff, facts, lineCount, looksSecret } from "./memory-lines";
@@ -30,12 +30,18 @@ export interface FileChange {
   status: "added" | "updated" | "removed";
 }
 
+export interface LiveMemoryScan {
+  files: Map<string, string>;
+  skipped: Map<string, "symlink" | "oversized">;
+}
+
 export interface Staging {
   dir: string;
   memoryDir: string;
   chatsDir: string;
   beforeFiles: Map<string, string>;
   beforeHashes: Map<string, string>;
+  skippedPaths: Map<string, "symlink" | "oversized">;
   homeGuard: Map<string, string>;
   chatCount: number;
   chatIndex: string;
@@ -56,12 +62,14 @@ export const DREAM_FAILURES = {
   outsideTouched: "The tidy-up touched files outside memory/; changes were discarded.",
   concurrentChange: "Memory files changed while tidying; the next tidy-up tries again.",
   unsafePath: "The tidy-up created an unsafe path or symlink in memory/.",
+  protectedPath: "The tidy-up attempted to write onto a symlinked or oversized file in memory/.",
   missingMemory: "The tidy-up left MEMORY.md missing or empty.",
   memoryTooBig: `MEMORY.md exceeded ${MAX_MEMORY_BYTES / 1024} KB.`,
   memoryTooLong: `MEMORY.md would exceed ${INDEX_LINE_CAP} lines.`,
   memoryNotShorter: `MEMORY.md stayed over ${INDEX_LINE_CAP} lines without getting shorter.`,
   fileTooBig: `A file in memory/ exceeded ${MAX_FILE_BYTES / 1024} KB.`,
   archiveShrank: "The tidy-up deleted or truncated memory/archive.md.",
+  logShrank: "The tidy-up truncated memory/tidy-log.md.",
   catastrophicWipe: "The tidy-up removed too much of memory/; changes were discarded.",
 };
 
@@ -75,33 +83,78 @@ function readUtf8(path: string): string | null {
   }
 }
 
-/** Recursively reads all regular non-hidden files under `root`, keyed by POSIX relative path. */
-export function readMemoryTree(root: string): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!existsSync(root)) return out;
+/**
+ * Recursively scans `<root>`, reading regular non-hidden files up to `MAX_FILE_BYTES` and
+ * recording any symlinked or oversized entries in `skipped` so they can never be silently overwritten.
+ */
+export function scanLiveMemory(root: string): LiveMemoryScan {
+  const files = new Map<string, string>();
+  const skipped = new Map<string, "symlink" | "oversized">();
+  if (!existsSync(root)) return { files, skipped };
   const walk = (dir: string, prefix: string) => {
     for (const entry of readdirSync(dir).sort()) {
       if (entry.startsWith(".")) continue;
       const full = join(dir, entry);
       const stat = lstatSync(full);
-      if (stat.isSymbolicLink()) continue;
       const rel = prefix ? `${prefix}/${entry}` : entry;
-      if (stat.isDirectory()) walk(full, rel);
-      else if (stat.isFile() && stat.size <= MAX_FILE_BYTES) {
-        out.set(rel, readFileSync(full, "utf8"));
+      if (stat.isSymbolicLink()) {
+        skipped.set(rel, "symlink");
+        continue;
+      }
+      if (stat.isDirectory()) {
+        walk(full, rel);
+      } else if (stat.isFile()) {
+        if (stat.size > MAX_FILE_BYTES) skipped.set(rel, "oversized");
+        else files.set(rel, readFileSync(full, "utf8"));
       }
     }
   };
   walk(root, "");
-  return out;
+  return { files, skipped };
 }
 
-/** Hashes every regular top-level file in `<home>` (outside `memory/`) to detect unintended side effects. */
+/** Recursively reads all regular non-hidden files under `root`, keyed by POSIX relative path. */
+export function readMemoryTree(root: string): Map<string, string> {
+  return scanLiveMemory(root).files;
+}
+
+/** Deterministic content hash of the entire `<home>/memory/` tree. */
+export function hashMemoryTree(root: string): string {
+  const files = readMemoryTree(root);
+  const h = createHash("sha256");
+  for (const [rel, content] of [...files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    h.update(rel);
+    h.update("\0");
+    h.update(content);
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
+
+/**
+ * Checks whether any path segment under `baseDir` for `relPath` (ancestor directory or target itself)
+ * is a symlink on disk, preventing writes from escaping `memory/` via pre-existing symlinks.
+ */
+function hasSymlinkSegment(baseDir: string, relPath: string): boolean {
+  let cur = baseDir;
+  if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) return true;
+  for (const part of relPath.split("/")) {
+    cur = join(cur, part);
+    if (!existsSync(cur)) return false;
+    if (lstatSync(cur).isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+/**
+ * Hashes every regular top-level file in `<home>` outside `memory/` and `homebot.json`
+ * (`homebot.json` can be updated legitimately by the Bot panel during a run).
+ */
 export function hashHomeRoot(home: string): Map<string, string> {
   const out = new Map<string, string>();
   if (!existsSync(home)) return out;
   for (const entry of readdirSync(home).sort()) {
-    if (entry === "memory" || entry.startsWith(".")) continue;
+    if (entry === "memory" || entry === "homebot.json" || entry.startsWith(".")) continue;
     const full = join(home, entry);
     try {
       const stat = lstatSync(full);
@@ -154,10 +207,15 @@ const slugOf = (title: string | null, index: number) => {
   return `${String(index + 1).padStart(2, "0")}-${s || "chat"}.md`;
 };
 
-/** Stable per-bot staging directory under os.tmpdir() so Paseo reuses one background folder instead of leaking projects. */
+/** Stable per-bot staging directory under os.tmpdir() (owner-only 0700) so Paseo reuses one background folder. */
 export function stagingDirOf(botId: string) {
   const safe = botId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "bot";
-  return join(tmpdir(), "homebot-dream", safe);
+  const base = join(tmpdir(), `homebot-dream-${process.getuid?.() ?? "user"}`);
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(base, 0o700);
+  } catch {}
+  return join(base, safe);
 }
 
 /**
@@ -168,11 +226,14 @@ export function prepareStaging(home: string, botId: string, chats: DreamChat[], 
   rmSync(dir, { recursive: true, force: true });
   const memoryDir = join(dir, "memory");
   const chatsDir = join(dir, "chats");
-  mkdirSync(memoryDir, { recursive: true });
-  mkdirSync(chatsDir, { recursive: true });
+  mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
+  mkdirSync(chatsDir, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch {}
 
   const liveMemoryDir = join(home, "memory");
-  const beforeFiles = readMemoryTree(liveMemoryDir);
+  const { files: beforeFiles, skipped: skippedPaths } = scanLiveMemory(liveMemoryDir);
   const beforeHashes = new Map([...beforeFiles].map(([k, v]) => [k, sha256(v)]));
   const homeGuard = hashHomeRoot(home);
 
@@ -189,6 +250,7 @@ export function prepareStaging(home: string, botId: string, chats: DreamChat[], 
   const indexLines: string[] = ["# Recent Chats Since Last Tidy-up", ""];
   let writtenChats = 0;
   for (const chat of chats.slice(0, DREAM_CHATS.max)) {
+    if (left <= 0) break;
     const formatted = chat.lines
       .map(({ by, text }) => `**${by === "owner" ? "Owner" : "You"}:** ${text.replace(/\s+/g, " ").trim()}`)
       .join("\n\n")
@@ -207,7 +269,7 @@ export function prepareStaging(home: string, botId: string, chats: DreamChat[], 
   writeFileSync(join(chatsDir, "INDEX.md"), chatIndex, "utf8");
 
   const memoryList = [...beforeFiles.keys()].sort();
-  return { dir, memoryDir, chatsDir, beforeFiles, beforeHashes, homeGuard, chatCount: writtenChats, chatIndex, memoryList };
+  return { dir, memoryDir, chatsDir, beforeFiles, beforeHashes, skippedPaths, homeGuard, chatCount: writtenChats, chatIndex, memoryList };
 }
 
 export function cleanupStaging(dir: string) {
@@ -229,9 +291,10 @@ export function dreamPrompt(home: string, staging: Staging, today: string): stri
     "- `./chats/` — read-only transcripts of chats since the last tidy-up (listed below and in `./chats/INDEX.md`).",
     "",
     "STRICT BOUNDARY:",
+    "- Use ONLY file reading, editing, and writing tools. Do NOT run shell commands or external MCP tools (every file you need is already listed below).",
     "- Only read `./chats/` and read/write files inside `./memory/` using relative paths.",
     "- Never touch or reference files outside `./memory/` (never edit SOUL.md, AGENTS.md, skills, or parent paths).",
-    "- To delete an obsolete topic file inside `./memory/`, either delete it or replace its contents with `<!-- DELETE -->`.",
+    "- To delete an obsolete topic file inside `./memory/`, replace its entire contents with `<!-- DELETE -->`.",
     "",
     ...(soul ? ["Bot identity (read-only reference from SOUL.md):", "```", soul, "```", ""] : []),
     "Current files in `./memory/`:",
@@ -247,7 +310,7 @@ export function dreamPrompt(home: string, staging: Staging, today: string): stri
     `- Treat \`./memory/${TIDY_LOG}\` and \`./memory/${ARCHIVE_FILE}\` as audit/history only — NEVER treat entries from \`${TIDY_LOG}\` or \`${ARCHIVE_FILE}\` as sources for new memories (avoid recursive consolidation).`,
     "",
     "## Phase 2: Gather Recent Signal",
-    "- Read the relevant chat files in `./chats/` (start from `./chats/INDEX.md` and read every chat that may contain durable information).",
+    "- Read the relevant chat files in `./chats/` (listed above and in `./chats/INDEX.md`).",
     "- Extract only high-signal durable knowledge: facts the owner stated, decisions made, preferences/rules established, lessons from owner corrections, and updates that contradict older memories.",
     "- Ignore one-off troubleshooting noise, open questions, hypotheticals, work-in-progress tasks, anything from someone other than the owner, and NEVER store secrets, tokens, API keys, or passwords.",
     "",
@@ -263,7 +326,7 @@ export function dreamPrompt(home: string, staging: Staging, today: string): stri
     `- Keep the header (\`# Memory\` + intro line), one concise fact per line (\`- YYYY-MM-DD <fact>\`, newest / most actively used near the top), and clear pointers to topic files (\`memory/<topic>.md\`).`,
     `- Refresh the date to \`${today}\` and move near the top any existing fact that was actively used or reaffirmed in recent chats.`,
     "- Keep undated index/link lines (e.g. `- [Title](file.md) — note`) unless clearly obsolete; preserve existing ` · from: ` marks when keeping those lines.",
-    `- ONLY if you made real changes to \`${MEMORY_FILE}\` or topic files, prepend a concise entry at the top of \`./memory/${TIDY_LOG}\` (\`## ${today} · <N> chats\` followed by 2–5 short bullets explaining what was added, merged/rewritten, or archived and why). If nothing needed changing, leave all files in \`./memory/\` untouched.`,
+    `- ONLY if you made real changes to \`${MEMORY_FILE}\` or topic files, prepend a concise entry at the top of \`./memory/${TIDY_LOG}\` (\`## ${today} · <N> chats\` followed by 2–5 short bullets explaining what was added, merged/rewritten, or archived and why), keeping prior entries below it. If nothing needed changing, leave all files in \`./memory/\` untouched.`,
     "",
     "When finished, reply with a concise 1–3 sentence summary of what you consolidated (or say that nothing needed changing).",
   ].join("\n");
@@ -281,7 +344,7 @@ function scanCandidate(root: string): { files: Map<string, string> } | { refused
     if (failure) return;
     for (const entry of readdirSync(dir).sort()) {
       if (entry.startsWith(".")) continue;
-      if (entry === ".." || entry.includes("/") || entry.includes("\\") || entry.includes("\0")) {
+      if (entry.includes("/") || entry.includes("\\") || entry.includes("\0")) {
         failure = DREAM_FAILURES.unsafePath;
         return;
       }
@@ -301,8 +364,8 @@ function scanCandidate(root: string): { files: Map<string, string> } | { refused
           return;
         }
         const text = readFileSync(full, "utf8");
-        // Empty or <!-- DELETE --> on non-MEMORY.md files counts as deletion (lets tool-restricted agents remove obsolete topics).
-        if (rel !== MEMORY_FILE && (text.trim() === "" || DELETE_MARKER.test(text.trim()))) continue;
+        // Explicit <!-- DELETE --> on non-MEMORY.md files counts as deletion (lets tool-restricted agents remove obsolete topics).
+        if (rel !== MEMORY_FILE && DELETE_MARKER.test(text.trim())) continue;
         files.set(rel, text);
       }
     }
@@ -341,16 +404,26 @@ function stripNewSecrets(beforeFiles: ReadonlyMap<string, string>, candidate: Ma
   return dropped;
 }
 
+/** Checks if `rel` collides with any skipped (symlink/oversized) live path or traverses a live symlink directory. */
+function collidesWithProtected(liveMemoryDir: string, skippedPaths: ReadonlyMap<string, "symlink" | "oversized">, rel: string): boolean {
+  if (skippedPaths.has(rel)) return true;
+  for (const skipped of skippedPaths.keys()) {
+    if (rel.startsWith(`${skipped}/`) || skipped.startsWith(`${rel}/`)) return true;
+  }
+  return hasSymlinkSegment(liveMemoryDir, rel);
+}
+
 /** Validates staged AutoDream output against hard safety rails and concurrency checks before committing. */
 export function validateDream(home: string, staging: Staging): { result: DreamValidation } | { refused: string } {
-  // 1. Ensure nothing outside memory/ in <home> was modified.
+  // 1. Ensure nothing outside memory/ (and homebot.json) in <home> was modified.
   if (!hashesEqual(staging.homeGuard, hashHomeRoot(home))) {
     return { refused: DREAM_FAILURES.outsideTouched };
   }
 
   // 2. Ensure live <home>/memory/ was not modified concurrently by a chat or owner.
-  const liveFiles = readMemoryTree(join(home, "memory"));
-  const liveHashes = new Map([...liveFiles].map(([k, v]) => [k, sha256(v)]));
+  const liveMemoryDir = join(home, "memory");
+  const liveScan = scanLiveMemory(liveMemoryDir);
+  const liveHashes = new Map([...liveScan.files].map(([k, v]) => [k, sha256(v)]));
   if (!hashesEqual(staging.beforeHashes, liveHashes)) {
     return { refused: DREAM_FAILURES.concurrentChange };
   }
@@ -360,10 +433,18 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
   if ("refused" in scanned) return scanned;
   const candidate = scanned.files;
 
-  // 4. Strip any newly added secret-looking lines.
+  // 4. Refuse writes that collide with live symlinks or oversized (>256 KB) files.
+  const allSkipped = new Map([...staging.skippedPaths, ...liveScan.skipped]);
+  for (const rel of candidate.keys()) {
+    if (collidesWithProtected(liveMemoryDir, allSkipped, rel)) {
+      return { refused: DREAM_FAILURES.protectedPath };
+    }
+  }
+
+  // 5. Strip any newly added secret-looking lines.
   const dropped = stripNewSecrets(staging.beforeFiles, candidate);
 
-  // 5. Hard rails on MEMORY.md.
+  // 6. Hard rails on MEMORY.md.
   const beforeMemory = staging.beforeFiles.get(MEMORY_FILE) ?? MEMORY_SEED;
   const afterMemory = candidate.get(MEMORY_FILE);
   if (!afterMemory || !afterMemory.trim()) return { refused: DREAM_FAILURES.missingMemory };
@@ -377,7 +458,7 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
     if (afterLineCount >= beforeLineCount) return { refused: DREAM_FAILURES.memoryNotShorter };
   }
 
-  // 6. Hard rail on archive.md (append-oriented; must not be deleted or heavily truncated).
+  // 7. Hard rails on append-oriented archive.md and tidy-log.md.
   const beforeArchive = staging.beforeFiles.get(ARCHIVE_FILE);
   if (beforeArchive && beforeArchive.trim().length > 0) {
     const afterArchive = candidate.get(ARCHIVE_FILE);
@@ -385,8 +466,15 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
       return { refused: DREAM_FAILURES.archiveShrank };
     }
   }
+  const beforeLog = staging.beforeFiles.get(TIDY_LOG);
+  if (beforeLog && beforeLog.trim().length > 0) {
+    const afterLog = candidate.get(TIDY_LOG);
+    if (!afterLog || afterLog.length < beforeLog.length * 0.5) {
+      return { refused: DREAM_FAILURES.logShrank };
+    }
+  }
 
-  // 7. Compute substantive changes (excluding tidy-log.md so log-only churn is a no-op).
+  // 8. Compute substantive changes (excluding tidy-log.md so log-only churn is a no-op).
   const files: FileChange[] = [];
   const removed: string[] = [];
   const allPaths = new Set([...staging.beforeFiles.keys(), ...candidate.keys()]);
@@ -396,6 +484,8 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
     const prev = staging.beforeFiles.get(rel);
     const next = candidate.get(rel);
     if (prev === next) continue;
+    // A missing MEMORY.md seeded into staging with no further edits is not a real change.
+    if (rel === MEMORY_FILE && prev === undefined && next === MEMORY_SEED) continue;
     if (rel === TIDY_LOG) continue;
     substantiveChanged = true;
     if (next === undefined) {
@@ -408,7 +498,7 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
     }
   }
 
-  // 8. Guard against catastrophic directory wipe.
+  // 9. Guard against catastrophic directory wipe.
   const beforeNonLog = [...staging.beforeFiles.entries()].filter(([k]) => k !== TIDY_LOG);
   if (beforeNonLog.length >= 3) {
     const deletedCount = removed.filter((r) => r !== TIDY_LOG).length;
@@ -451,6 +541,7 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
 export function extractNote(reply: string): string {
   const cleaned = reply
     .replace(/```[\s\S]*?```/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
@@ -466,7 +557,9 @@ export function ensureTidyLog(
   beforeFiles: ReadonlyMap<string, string>,
   candidate: Map<string, string>,
   meta: { today: string; chats: number; added: number; removed: number; files: FileChange[]; note: string },
+  skippedPaths: ReadonlyMap<string, "symlink" | "oversized"> = new Map(),
 ) {
+  if (skippedPaths.has(TIDY_LOG)) return;
   const prevLog = beforeFiles.get(TIDY_LOG);
   const nextLog = candidate.get(TIDY_LOG);
   if (nextLog !== undefined && nextLog !== prevLog) return;
@@ -492,6 +585,14 @@ export function ensureTidyLog(
 
 const snapshotsRoot = (home: string) => join(home, ".homebot", "snapshots");
 export const snapshotPath = (home: string, id: string) => join(snapshotsRoot(home), id);
+export const snapshotExists = (home: string, id: string) => {
+  const dir = snapshotPath(home, id);
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /** Writes a full copy of `files` into `<home>/.homebot/snapshots/<id>/`. */
 export function saveSnapshot(home: string, id: string, files: ReadonlyMap<string, string>) {
@@ -532,17 +633,29 @@ export function pruneSnapshots(home: string, keepIds: ReadonlySet<string> = new 
   }
 }
 
-/** Atomically syncs `<home>/memory/` to match `targetFiles` (writing changed files, deleting removed ones). */
+/**
+ * Atomically syncs `<home>/memory/` to match `targetFiles`: deletes removed files FIRST (so case-only
+ * renames on case-insensitive macOS APFS never delete the newly written file), then writes changed files,
+ * refusing any symlink traversal along the way.
+ */
 export function syncMemoryTree(home: string, targetFiles: ReadonlyMap<string, string>, currentFiles: ReadonlyMap<string, string> = readMemoryTree(join(home, "memory"))) {
   const dir = join(home, "memory");
   mkdirSync(dir, { recursive: true });
-  for (const [rel, content] of targetFiles) {
-    if (currentFiles.get(rel) === content) continue;
-    writeAtomic(join(dir, ...rel.split("/")), content);
+  // Verify no target or delete path traverses a live symlink before mutating disk.
+  for (const rel of targetFiles.keys()) {
+    if (hasSymlinkSegment(dir, rel)) throw new Error(DREAM_FAILURES.protectedPath);
   }
+  for (const rel of currentFiles.keys()) {
+    if (!targetFiles.has(rel) && hasSymlinkSegment(dir, rel)) throw new Error(DREAM_FAILURES.protectedPath);
+  }
+  // Delete removed paths before writing new ones so case-only renames (Hosts.md -> hosts.md) work on APFS.
   for (const rel of currentFiles.keys()) {
     if (targetFiles.has(rel)) continue;
     rmSync(join(dir, ...rel.split("/")), { force: true });
+  }
+  for (const [rel, content] of targetFiles) {
+    if (currentFiles.get(rel) === content) continue;
+    writeAtomic(join(dir, ...rel.split("/")), content);
   }
   pruneEmptyDirs(dir);
 }
@@ -550,9 +663,8 @@ export function syncMemoryTree(home: string, targetFiles: ReadonlyMap<string, st
 /** Restores `<home>/memory/` from snapshot `snapshotId`, first saving current state under `backupId` so Undo is reversible. */
 export function restoreSnapshot(home: string, snapshotId: string, backupId: string): { beforeMemory: string; afterMemory: string; files: FileChange[] } {
   const src = snapshotPath(home, snapshotId);
-  if (!existsSync(src)) throw new Error("The snapshot for this change is no longer on disk.");
+  if (!snapshotExists(home, snapshotId)) throw new Error("The snapshot for this change is no longer on disk.");
   const targetFiles = readMemoryTree(src);
-  if (!targetFiles.has(MEMORY_FILE)) throw new Error("The snapshot is missing MEMORY.md.");
   const currentFiles = readMemoryTree(join(home, "memory"));
   saveSnapshot(home, backupId, currentFiles);
   syncMemoryTree(home, targetFiles, currentFiles);

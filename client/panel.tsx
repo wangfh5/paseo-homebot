@@ -248,9 +248,10 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
   const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmRowId, setConfirmRowId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const data = query.data;
-  const error = query.error ?? now.error ?? set.error ?? undo.error;
+  const error = query.error ?? now.error ?? set.error ?? (historyOpen ? null : undo.error);
   const run = data?.lastRun;
   const runText = data?.running
     ? "Tidying now…"
@@ -307,38 +308,98 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
         </SettingsCard>
       ) : null}
       {error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(error.message ?? error)}</Text> : null}
-      <Modal title="Memory history" icon={<Icon name="History" size={16} color={styles.title.color} />} open={historyOpen} onOpenChange={setHistoryOpen}>
+      <Modal
+        title="Memory history"
+        icon={<Icon name="History" size={16} color={styles.title.color} />}
+        open={historyOpen}
+        onOpenChange={(open) => {
+          setHistoryOpen(open);
+          setConfirmRowId(null);
+          undo.reset();
+        }}
+      >
         <Modal.Content>
-          {data?.history.map((row) => (
-            <SettingsCard key={row.id}>
-              {row.undone ? (
-                <SettingsRow label={row.by === "undo" ? "Undo" : "Tidy-up"} hint={`${ago(row.at)} · undone`} />
-              ) : (
-                <SettingsAction
-                  label={row.by === "undo" ? "Undo" : "Tidy-up"}
-                  hint={`${ago(row.at)} · +${row.added.length} −${row.removed.length}${row.files?.length ? ` · ${plural(row.files.length, "file")}` : ""}`}
-                  actionLabel={row.snapshot ? "Restore" : "Undo"}
-                  disabled={undo.isPending || data.running}
-                  onPress={() => undo.mutate({ botId, rowId: row.id })}
-                />
-              )}
-              {row.note || row.files?.length || row.added.length || row.removed.length ? (
-                <View style={styles.stack}>
-                  {row.note ? <Line icon="Sparkles" text={row.note} styles={styles} /> : null}
-                  {row.files?.map((f, i) => {
-                    const [icon, text, struck] = fileChangeLine(f);
-                    return <Line key={`f${i}`} icon={icon} text={text} struck={struck} styles={styles} />;
-                  })}
-                  {row.added.map((l, i) => (
-                    <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
-                  ))}
-                  {row.removed.map((l, i) => (
-                    <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} struck styles={styles} />
-                  ))}
-                </View>
-              ) : null}
-            </SettingsCard>
-          ))}
+          {undo.error ? <Text style={[styles.error, { marginBottom: 8 }]}>{String(undo.error.message ?? undo.error)}</Text> : null}
+          {data?.history.map((row) => {
+            const isSnap = !!(row.snapshot || row.snapshotExpired);
+            const label = row.by === "undo" ? (isSnap ? "Restored" : "Undo") : "Tidy-up";
+            const parts = [ago(row.at)];
+            if (row.added.length || row.removed.length || !row.files?.length) parts.push(`+${row.added.length} −${row.removed.length}`);
+            if (row.files?.length) parts.push(plural(row.files.length, "file"));
+            const hint = parts.join(" · ");
+            const confirming = confirmRowId === row.id;
+            return (
+              <SettingsCard key={row.id}>
+                {row.atSnapshot ? (
+                  <SettingsRow label={label} hint={`${hint} · restored to before this`} />
+                ) : row.snapshotExpired ? (
+                  <SettingsRow label={label} hint={`${hint} · snapshot expired`} />
+                ) : row.undone ? (
+                  <SettingsRow label={label} hint={`${ago(row.at)} · undone`} />
+                ) : row.snapshot ? (
+                  <SettingsAction
+                    label={label}
+                    hint={hint}
+                    actionLabel={row.by === "undo" ? "Undo restore" : "Restore"}
+                    disabled={undo.isPending || data.running}
+                    onPress={() => setConfirmRowId(confirming ? null : row.id)}
+                  />
+                ) : (
+                  <SettingsAction
+                    label={label}
+                    hint={hint}
+                    actionLabel="Undo"
+                    disabled={undo.isPending || data.running}
+                    onPress={() => undo.mutate({ botId, rowId: row.id })}
+                  />
+                )}
+                {confirming && row.snapshot ? (
+                  <View style={[styles.stack, { borderTopWidth: 1, borderTopColor: styles.colors.border }]}>
+                    <Text style={row.overwritesNewer ? styles.error : styles.hint}>
+                      {row.overwritesNewer
+                        ? "Newer tidy-ups or edits exist after this point. Restoring replaces the entire memory/ folder with the snapshot from before this change (current memory/ is backed up first)."
+                        : "Replaces the entire memory/ folder with the snapshot from before this change (current memory/ is backed up first)."}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setConfirmRowId(null)}
+                        style={styles.pill}
+                      >
+                        <Text style={styles.hint}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={undo.isPending || data.running}
+                        onPress={() => {
+                          setConfirmRowId(null);
+                          undo.mutate({ botId, rowId: row.id });
+                        }}
+                        style={[styles.pill, { backgroundColor: styles.selected }]}
+                      >
+                        <Text style={[styles.hint, { color: styles.title.color, fontWeight: "500" }]}>Confirm restore</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+                {row.note || row.files?.length || row.added.length || row.removed.length ? (
+                  <View style={styles.stack}>
+                    {row.note ? <Line icon="Sparkles" text={row.note} styles={styles} /> : null}
+                    {row.files?.map((f, i) => {
+                      const [icon, text, struck] = fileChangeLine(f);
+                      return <Line key={`f${i}`} icon={icon} text={text} struck={struck} styles={styles} />;
+                    })}
+                    {row.added.map((l, i) => (
+                      <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
+                    ))}
+                    {row.removed.map((l, i) => (
+                      <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} struck styles={styles} />
+                    ))}
+                  </View>
+                ) : null}
+              </SettingsCard>
+            );
+          })}
         </Modal.Content>
       </Modal>
     </SettingsSection>
