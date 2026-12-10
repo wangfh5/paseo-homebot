@@ -198,8 +198,16 @@ function RecentRuns({ botId, styles, open }: { botId: string; styles: Styles; op
 }
 
 type Change = [icon: string, text: string, struck?: boolean];
+function fileChangeLine(f: { path: string; status: "added" | "updated" | "removed" }): Change {
+  const icon = f.status === "added" ? "Plus" : f.status === "removed" ? "Minus" : "ArrowRight";
+  return [icon, `memory/${f.path} (${f.status})`, f.status === "removed"];
+}
+
 function summaryLines(last: NonNullable<TidyStatus["last"]>): Change[] {
+  const files = (last.files ?? []).filter((f) => !(last.moved && f.path === "archive.md"));
   return [
+    ...(last.note ? [["Sparkles", last.note] as Change] : []),
+    ...files.map(fileChangeLine),
     ...last.learned.map((t): Change => ["Plus", t]),
     ...last.replaced.map((t): Change => ["Minus", t, true]),
     ...last.filed.map((f): [string, string] => ["ArrowRight", `${plural(f.count, "line")} filed to memory/${f.topic}.md`]),
@@ -308,14 +316,19 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
               ) : (
                 <SettingsAction
                   label={row.by === "undo" ? "Undo" : "Tidy-up"}
-                  hint={`${ago(row.at)} · +${row.added.length} −${row.removed.length}`}
-                  actionLabel="Undo"
+                  hint={`${ago(row.at)} · +${row.added.length} −${row.removed.length}${row.files?.length ? ` · ${plural(row.files.length, "file")}` : ""}`}
+                  actionLabel={row.snapshot ? "Restore" : "Undo"}
                   disabled={undo.isPending || data.running}
                   onPress={() => undo.mutate({ botId, rowId: row.id })}
                 />
               )}
-              {row.added.length || row.removed.length ? (
+              {row.note || row.files?.length || row.added.length || row.removed.length ? (
                 <View style={styles.stack}>
+                  {row.note ? <Line icon="Sparkles" text={row.note} styles={styles} /> : null}
+                  {row.files?.map((f, i) => {
+                    const [icon, text, struck] = fileChangeLine(f);
+                    return <Line key={`f${i}`} icon={icon} text={text} struck={struck} styles={styles} />;
+                  })}
                   {row.added.map((l, i) => (
                     <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
                   ))}

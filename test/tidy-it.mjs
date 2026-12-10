@@ -120,7 +120,8 @@ try {
   });
 
   let tidyAgent;
-  await check("T2 Tidy now: a tool-less run reads only the owner's words, and its checked draft is written", async () => {
+  await check("T2 Tidy now: AutoDream runs in isolated staging, reads exported chats, rewrites memory/, writes tidy-log.md", async () => {
+    const soulBefore = readFileSync(`${home}/SOUL.md`, "utf8");
     await rpc("bot.tidy.now", { botId: bot.botId });
     await until("running", async () => (await status()).running, 10_000);
     const s = await until("done", async () => {
@@ -129,48 +130,40 @@ try {
     }, 11 * 60_000);
     console.log("   lastRun:", JSON.stringify(s.lastRun), "\n   last:", JSON.stringify(s.last));
     console.log(memory().replace(/^/gm, "   | "));
-    // The run's own conversation: in the home, background, archived, labelled, not a bot chat, no tool calls.
+    // The run's own conversation: in isolated staging cwd (outside home), background, archived, labelled, not a bot chat.
     const { entries } = await paseo.agents.list({ filter: { includeArchived: true, includeBackground: true }, page: { limit: 200 } });
     tidyAgent = entries.map((e) => e.agent).find((a) => a.labels?.["homebot.tidy"] === bot.botId);
     assert(tidyAgent, `no tidy-up agent among ${entries.length}: ${JSON.stringify(entries.map((e) => [e.agent.title, e.agent.labels]))}`);
     assert(tidyAgent.archivedAt, "the tidy-up agent was not archived");
     assert(!tidyAgent.metadata?.homebot && tidyAgent.metadata?.homebotTidy === bot.botId, `tidy-up stamped as a bot chat: ${JSON.stringify(tidyAgent.metadata)}`);
-    assert(tidyAgent.cwd === home, `tidy-up not in the home: ${tidyAgent.cwd}`);
+    assert(tidyAgent.cwd !== home && tidyAgent.cwd.includes("homebot-dream"), `tidy-up not in staging dir: ${tidyAgent.cwd}`);
     if (tidyAgent.workspaceId !== bot.workspaceId) {
       const ws = await paseo.workspaces.ref(tidyAgent.workspaceId).refresh().catch(() => null);
       assert(!ws || ws.archivingAt, `the tidy-up's own workspace was left: ${JSON.stringify(ws && { background: ws.background, archivingAt: ws.archivingAt })}`);
     }
     const timeline = (await paseo.agents.ref(tidyAgent.id).timeline.refetch({ direction: "tail", limit: 200 })).entries;
-    const prompt = timeline.find((e) => e.item.type === "user_message")?.item.text ?? "";
-    assert(prompt.includes("Osaka") && prompt.includes("Fridays"), "the owner's lines are missing from the prompt");
-    assert(!prompt.includes("Rexatron") && !prompt.includes("<channel"), "Slack thread context or frame markup reached the prompt");
-    assert(!timeline.some((e) => e.item.type === "tool_call"), "the tidy-up run called a tool");
+    assert(timeline.some((e) => e.item.type === "tool_call"), "the AutoDream run did not use file tools");
     assert(!s.lastRun.error, `run failed: ${s.lastRun.error}`);
-    assert(s.lastRun.changed && s.history.length === 1, "nothing changed");
+    assert(s.lastRun.changed && s.history.length === 1 && s.history[0].snapshot, "nothing changed or missing snapshot");
+    assert(readFileSync(`${home}/SOUL.md`, "utf8") === soulBefore, "SOUL.md was modified");
     const mem = memory();
     assert(/Osaka/.test(mem) && /Fridays/.test(mem), "new facts not learned");
     assert(!/Rexatron/.test(mem), "learned from the thread context");
     assert(mem.includes("- [Hosts](hosts.md) — Mac mini and Ubuntu"), "an undated line was taken out");
-    if (/Mondays/.test(SEED) && !/Mondays/.test(mem)) assert(existsSync(`${home}/memory/archive.md`), "a removed line did not reach the archive");
+    assert(existsSync(`${home}/memory/tidy-log.md`), "tidy-log.md was not written");
     const state = JSON.parse(readFileSync(`${home}/.homebot/tidy.json`, "utf8"));
     assert(state.through >= state.runs.at(-1).startedAt && state.firstFrom === undefined, `watermark: ${JSON.stringify(state)}`);
   });
 
-  await check("T3 Undo (Orca's): an edited line stays, the rest of the change comes out, and the old lines stay out", async () => {
+  await check("T3 Snapshot Undo: restores the entire memory/ directory cleanly and supports Undo-of-Undo", async () => {
     const s = await status();
     const row = s.history[0];
-    const added = row.added.find((l) => /Osaka/.test(l)) ?? row.added[0];
-    const others = row.added.filter((l) => l !== added);
-    assert(added, "no added line to edit");
-    const edited = `${added} (edited by the owner)`;
-    writeFileSync(`${home}/memory/MEMORY.md`, memory().replace(added, edited));
+    assert(row.snapshot, "expected snapshot-backed history row");
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id });
-    const mem = memory();
-    assert(mem.includes(edited), "Undo dropped the owner's edit");
-    for (const l of others) assert(!mem.includes(l), `Undo left a line the tidy-up added: ${l}`);
-    for (const l of row.removed) assert(!mem.includes(l), `superseded old words came back: ${l}`);
+    assert(memory() === SEED, `Undo did not restore original MEMORY.md:\n${memory()}`);
+    assert(!existsSync(`${home}/memory/tidy-log.md`), "Undo did not remove newly created tidy-log.md");
     const after = await status();
-    assert(after.history[0].by === "undo" && after.history.find((r) => r.id === row.id)?.undone, `history: ${JSON.stringify(after.history)}`);
+    assert(after.history[0].by === "undo" && after.history[0].snapshot && after.history.find((r) => r.id === row.id)?.undone, `history: ${JSON.stringify(after.history)}`);
     let again = "";
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id }).catch((e) => (again = String(e.message ?? e)));
     assert(/Already undone/.test(again), "a second Undo was not refused");

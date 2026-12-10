@@ -154,11 +154,21 @@ export function botMetaOf(metadata: unknown): (BotWorkspaceMeta & Partial<BotAge
 
 // --- memory tidy-up
 
+const tidyFileChange = z.object({
+  path: z.string(),
+  status: z.enum(["added", "updated", "removed"]),
+});
+export type TidyFileChange = z.infer<typeof tidyFileChange>;
+
 const tidySummary = z.object({
   at: z.number(),
   tookMs: z.number(),
   chats: z.number(),
   rowId: z.string().nullable(),
+  /** Concise summary from the AutoDream consolidation run. */
+  note: z.string().optional(),
+  /** Topic and archive files added, rewritten, or removed under memory/. */
+  files: z.array(tidyFileChange).optional(),
   /** New facts, as their text. */
   learned: z.array(z.string()),
   /** Old facts a newer one replaced. */
@@ -189,9 +199,19 @@ const tidyStatus = z.object({
   lastRun: z
     .object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() })
     .nullable(),
-  /** Changes to MEMORY.md, newest first. */
+  /** Changes to memory/, newest first. */
   history: z.array(
-    z.object({ id: z.string(), at: z.number(), by: z.enum(["tidy-up", "undo"]), added: z.array(z.string()), removed: z.array(z.string()), undone: z.boolean() }),
+    z.object({
+      id: z.string(),
+      at: z.number(),
+      by: z.enum(["tidy-up", "undo"]),
+      added: z.array(z.string()),
+      removed: z.array(z.string()),
+      undone: z.boolean(),
+      note: z.string().optional(),
+      files: z.array(tidyFileChange).optional(),
+      snapshot: z.boolean().optional(),
+    }),
   ),
 });
 export type TidyStatus = z.infer<typeof tidyStatus>;
