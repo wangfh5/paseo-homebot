@@ -6,9 +6,15 @@ import { Pressable, Text, View } from "react-native";
 import { botMetaOf } from "../shared/rpc";
 import { homebotPrefs } from "../shared/settings";
 
-/** Shows a bot's main chat in its workspace and focuses it. */
-export function showChat(layout: PluginWorkspaceLayout, agentId: string) {
-  layout.open({ panelId: "paseo/agent", params: { agentId } });
+/**
+ * Shows a bot's main chat in its workspace. It takes focus only while the user is still on the chat it
+ * replaces (`from`) or on no tab; a user who moved on, say to a side chat, gets the tab in the background.
+ */
+export function showChat(layout: PluginWorkspaceLayout, agentId: string, from?: string | null) {
+  const state = layout.get();
+  const focused = state.tabs.find((t) => t.id === state.focusedTabId);
+  const stay = focused && !(focused.panelId === "paseo/agent" && focused.params.agentId === from);
+  layout.open({ panelId: "paseo/agent", params: { agentId } }, { intent: stay ? "background" : "reveal" });
 }
 
 /**
@@ -22,7 +28,7 @@ export async function followNewMain(paseo: PluginPaseoApi, layout: PluginWorkspa
     await new Promise((resolve) => setTimeout(resolve, 1500));
     const ws = await paseo.workspaces.ref(workspaceId).refresh().catch(() => null);
     const mainId = botMetaOf(ws?.metadata)?.mainAgentId;
-    if (mainId && mainId !== oldMainId) return showChat(layout, mainId);
+    if (mainId && mainId !== oldMainId) return showChat(layout, mainId, oldMainId);
   }
 }
 

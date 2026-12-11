@@ -591,7 +591,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
   useEffect(() => {
     if (rotatingFrom === undefined || !mainId || mainId === rotatingFrom) return;
     setRotatingFrom(undefined);
-    showChat(layoutOf, mainId);
+    showChat(layoutOf, mainId, rotatingFrom);
   }, [rotatingFrom, mainId, layoutOf]);
   useEffect(() => {
     if (rotatingFrom === undefined) return;
