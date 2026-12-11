@@ -8,6 +8,7 @@ import {
   useHosts,
   useRpc,
   useWorkspace,
+  useWorkspaceLayout,
   useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
@@ -180,19 +181,22 @@ export function BotsSection({ theme, host, openScreen }: PluginSidebarItemProps)
 }
 
 /**
- * Sidebar items cannot navigate to an agent; screens can. The row opens this screen on the selected host,
- * which opens the bot's live main chat on the bot's own host. With no live main, the selected host makes
- * one (ensureMain) when it owns the bot; a bot on another host opens its workspace instead, since plugin
- * RPCs reach only the selected host.
+ * Sidebar items cannot navigate to an agent; screens can. The row opens this screen on the selected host.
+ * Like any workspace, a bot whose workspace already has a focused tab on this client opens there (the thread
+ * last looked at). Otherwise it opens the bot's live main chat on the bot's own host. With no live main, the
+ * selected host makes one (ensureMain) when it owns the bot; a bot on another host opens its workspace
+ * instead, since plugin RPCs reach only the selected host.
  */
 export function OpenChatScreen({ theme, host, params, navigation }: PluginScreenProps) {
   const openMain = useRpc(botOpenMainRpc);
   const [error, setError] = useState("");
   const { botId, agentId, workspaceId } = params;
   const serverId = params.hostId || host.id;
+  // Layouts are read on the plugin's host only; a bot on another host reads as having no tab.
+  const hasTab = useWorkspaceLayout(serverId === host.id ? workspaceId ?? "" : "", (s) => s.focusedTabId !== null);
   useEffect(() => {
     if (!navigation || !botId) return;
-    if (!agentId && serverId !== host.id && workspaceId) {
+    if (workspaceId && (hasTab || (!agentId && serverId !== host.id))) {
       navigation.openWorkspace({ workspaceId, serverId });
       return;
     }
