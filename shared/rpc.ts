@@ -160,26 +160,28 @@ const tidyFileChange = z.object({
 });
 export type TidyFileChange = z.infer<typeof tidyFileChange>;
 
+const tidyDiffCounts = z.object({
+  added: z.number(),
+  merged: z.number(),
+  updated: z.number(),
+  minor: z.number(),
+  removed: z.number(),
+});
+export type TidyDiffCounts = z.infer<typeof tidyDiffCounts>;
+
+/** Compact summary of the latest substantive tidy-up (carried by the polled status RPC, no line bodies). */
 const tidySummary = z.object({
   at: z.number(),
   tookMs: z.number(),
   chats: z.number(),
-  rowId: z.string().nullable(),
-  /** Concise summary from the AutoDream consolidation run. */
+  changeId: z.string(),
   note: z.string().optional(),
-  /** Topic and archive files added, rewritten, or removed under memory/. */
-  files: z.array(tidyFileChange).optional(),
-  /** New facts, as their text. */
-  learned: z.array(z.string()),
-  /** Old facts a newer one replaced. */
-  replaced: z.array(z.string()),
-  filed: z.array(z.object({ topic: z.string(), count: z.number() })),
+  files: z.array(tidyFileChange),
+  counts: tidyDiffCounts,
   /** Lines moved to memory/archive.md. */
   moved: z.number(),
-  /** Repeated lines merged into one. */
-  merged: z.number(),
-  /** Lines in use again, given today's date and moved up (absent in runs before it existed). */
-  refreshed: z.number().optional(),
+  /** Lines in use again, given today's date and moved up. */
+  refreshed: z.number(),
   /** Secret-looking new lines left out. */
   dropped: z.number(),
 });
@@ -193,42 +195,49 @@ const tidyStatus = z.object({
   running: z.boolean(),
   /** The failure that turned it off after too many in a row; null when on or turned off by the owner. */
   turnedOff: z.string().nullable(),
-  /** The last tidy-up that changed something. */
+  /** Header of the last tidy-up that changed something (no diff lines). */
   last: tidySummary.nullable(),
   /** The last tidy-up that ended, changed or not. */
   lastRun: z
     .object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() })
     .nullable(),
-  /** Changes to memory/, newest first. */
-  history: z.array(
-    z.object({
-      id: z.string(),
-      at: z.number(),
-      by: z.enum(["tidy-up", "undo"]),
-      added: z.array(z.string()),
-      removed: z.array(z.string()),
-      undone: z.boolean(),
-      note: z.string().optional(),
-      files: z.array(tidyFileChange).optional(),
-      /** Full-directory snapshot exists on disk and can be restored. */
-      snapshot: z.boolean().optional(),
-      /** Row originally saved a snapshot that has since been pruned from disk. */
-      snapshotExpired: z.boolean().optional(),
-      /** Live memory/ already matches the snapshot restored by this row. */
-      atSnapshot: z.boolean().optional(),
-      /** Restoring this snapshot will replace newer tidy-ups or edits made since this row. */
-      overwritesNewer: z.boolean().optional(),
-    }),
-  ),
+  /** Number of stored change records available in History. */
+  changeCount: z.number(),
 });
 export type TidyStatus = z.infer<typeof tidyStatus>;
 
+const tidyHistoryRow = z.object({
+  id: z.string(),
+  at: z.number(),
+  by: z.enum(["tidy-up", "restore"]),
+  of: z.string().optional(),
+  note: z.string().optional(),
+  files: z.array(tidyFileChange),
+  counts: tidyDiffCounts,
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+  /** Whether a full `before/` snapshot is on disk and can be restored. */
+  restorable: z.boolean(),
+  /** Live memory/ already matches the snapshot restored by this row. */
+  atSnapshot: z.boolean().optional(),
+  /** Restoring this snapshot will replace newer tidy-ups or edits made since this row. */
+  overwritesNewer: z.boolean().optional(),
+});
+export type TidyHistoryRow = z.infer<typeof tidyHistoryRow>;
+
 export const tidyStatusRpc = defineRpc({ name: "bot.tidy.status", input: botRef, output: tidyStatus });
+
+/** On-demand change history with MEMORY.md diffs computed from `.homebot/changes/<id>/` (never polled). */
+export const tidyHistoryRpc = defineRpc({
+  name: "bot.tidy.history",
+  input: botRef,
+  output: z.object({ rows: z.array(tidyHistoryRow) }),
+});
 
 /** Starts a tidy-up now, even with no new chats; refused while one runs or a chat of the bot is working. */
 export const tidyNowRpc = defineRpc({ name: "bot.tidy.now", input: botRef, output: z.object({ accepted: z.literal(true) }) });
 
-/** Takes back one change to MEMORY.md (Orca's Undo); lines edited since stay as they are. */
+/** Restores `<home>/memory/` to the pre-change snapshot of `rowId` (preserving and appending to `memory/tidy-log.md`). */
 export const tidyUndoRpc = defineRpc({
   name: "bot.tidy.undo",
   input: z.object({ botId: z.string(), rowId: z.string() }),

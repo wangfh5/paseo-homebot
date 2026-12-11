@@ -17,7 +17,7 @@ import {
 } from "./server/bots";
 import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
-import { setTidy, startTidyTimer, tidyNow, tidyStatus, tidyUndo } from "./server/tidy";
+import { setTidy, startTidyTimer, tidyHistory, tidyNow, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
   botChannelsRpc,
@@ -31,6 +31,7 @@ import {
   botSyncRpc,
   modelsRpc,
   providersRpc,
+  tidyHistoryRpc,
   tidyNowRpc,
   tidySetRpc,
   tidyStatusRpc,
@@ -69,6 +70,7 @@ export default function contribute(server: PluginServerContext) {
   // Memory tidy-up: the Bot panel's calls, and a timer that needs a Paseo handle outside any call.
   const homeOf = async (paseo: PluginHandlerContext["paseo"], botId: string) => (capture(paseo), (await findBot(paseo, botId)).meta.home);
   server.handle(tidyStatusRpc, async ({ botId }, { paseo }) => tidyStatus(botId, await homeOf(paseo, botId)));
+  server.handle(tidyHistoryRpc, async ({ botId }, { paseo }) => tidyHistory(botId, await homeOf(paseo, botId)));
   server.handle(tidyNowRpc, async ({ botId }, { paseo }) => tidyNow(paseo, botId, await homeOf(paseo, botId)));
   server.handle(tidyUndoRpc, async ({ botId, rowId }, { paseo }) => tidyUndo(paseo, botId, await homeOf(paseo, botId), rowId));
   server.handle(tidySetRpc, async ({ botId, ...patch }, { paseo }) => setTidy(botId, await homeOf(paseo, botId), patch));

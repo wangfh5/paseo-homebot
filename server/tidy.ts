@@ -1,35 +1,47 @@
 // Nightly AutoDream memory tidy-up: exports recent chats and a copy of memory/ into an isolated
 // staging workspace, runs a background agent to consolidate and rewrite topic wikis + MEMORY.md,
-// validates safety rails & concurrency, saves a full-directory snapshot, and commits atomically.
+// validates safety rails & concurrency, and commits per-change records under `.homebot/changes/<id>/`.
+// `.homebot/tidy.json` (v2) stores only compact scheduler state; diffs are computed on demand by `bot.tidy.history`.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { diffCounts, groupMemoryDiff } from "../shared/memory-diff";
 import { botMetaOf } from "../shared/rpc";
-import type { TidyFileChange, TidyStatus, TidySummary } from "../shared/rpc";
+import type { TidyHistoryRow, TidyStatus, TidySummary } from "../shared/rpc";
 import { FLUSH_PROMPT, listWorkspaces, mainConfig } from "./bots";
 import {
+  type ChangeRecord,
   DREAM_CHATS,
   DREAM_FAILURES,
   type DreamChat,
+  type LegacyV1Last,
+  type LegacyV1Row,
   type Staging,
+  changeMemoryLines,
   cleanupStaging,
+  commitChangeRecord,
   dreamPrompt,
   ensureTidyLog,
   extractNote,
+  hasBeforeSnapshot,
+  hashMemoryMap,
   hashMemoryTree,
+  listChanges,
+  migrateLegacyHistory,
   prepareStaging,
-  pruneSnapshots,
-  restoreSnapshot,
-  saveSnapshot,
-  snapshotExists,
-  snapshotPath,
+  pruneChanges,
+  readChangeRecord,
+  removeChangeDir,
+  restoreChange,
+  rollbackChangeCommit,
+  saveBeforeSnapshot,
   syncMemoryTree,
   validateDream,
 } from "./dream";
 import { type PaseoApi, currentHandle } from "./handle";
 import { type HomebotJson, mainProvider, readMarker, writeMarker } from "./home";
-import { type Change, apply, dateOf, diff, facts, factText, keyOf, undoChange } from "./memory-lines";
-import { FAILURES_TO_TURN_OFF, type Setting, due, failuresInARow } from "./tidy-schedule";
+import { dateOf, facts } from "./memory-lines";
+import { FAILURES_TO_TURN_OFF, type Setting, due, failuresInARow, slotOf } from "./tidy-schedule";
 
 const TICK_MS = 5 * 60_000;
 /** A tidy-up still going after this long is stopped and recorded as failed. */
@@ -38,8 +50,9 @@ const RUN_LIMIT_MS = 10 * 60_000;
 const FIRST_LOOKBACK_MS = 24 * 60 * 60_000;
 /** Tidy-ups running at once across bots. */
 const CONCURRENCY = 2;
-const KEEP_MS = 90 * 24 * 60 * 60_000;
 const MAX_RUNS = 30;
+/** Max transient retries per night slot for concurrent live-memory edits before counting as a failure. */
+const MAX_CONCURRENT_RETRIES = 2;
 /** The label on a tidy-up's own agent; its value is the bot id. */
 const TIDY_LABEL = "homebot.tidy";
 /** Agent metadata that keeps the tidy-up's conversation from being stamped as a bot chat. */
@@ -54,24 +67,12 @@ interface Run {
   error?: string;
   asleep?: boolean;
   changed?: boolean;
+  changeId?: string;
 }
-interface Row {
-  id: string;
-  at: number;
-  by: "tidy-up" | "undo";
-  /** For an Undo row: the row it took back. */
-  of?: string;
-  change: Change;
-  /** Snapshot ID under <home>/.homebot/snapshots/ holding the pre-change memory/ tree. */
-  snapshotId?: string;
-  /** Content hash of memory/ right after this row was applied, to detect later edits. */
-  afterHash?: string;
-  /** Non-MEMORY.md files added, updated, or removed under memory/. */
-  files?: TidyFileChange[];
-  /** Concise note from the consolidation run. */
-  note?: string;
-}
+
+/** Compact scheduler-only state stored at `<home>/.homebot/tidy.json` (v2). */
 interface State {
+  v: 2;
   /** Chats are read from here on: when the last tidy-up that applied started. */
   through?: number;
   /** Before any tidy-up applied: where the first one read its chats from, so a failure never moves it later. */
@@ -81,10 +82,8 @@ interface State {
   /** When this host first offered the tidy-up to the bot; no night before it is caught up. */
   offeredAt?: number;
   runs: Run[];
-  /** The last tidy-up that changed something, for its summary. */
-  last?: TidySummary;
-  /** Each change the tidy-up (or its Undo) made to memory/, oldest first. */
-  history: Row[];
+  /** ID of the newest substantive tidy-up change under `.homebot/changes/`. */
+  lastChangeId?: string;
   /** The failure that turned it off, after too many in a row. */
   turnedOff?: string;
 }
@@ -92,16 +91,61 @@ interface State {
 /** Tidy-ups in progress in this daemon, by bot. */
 const active = new Map<string, Promise<void>>();
 
-// --- state, in <home>/.homebot/tidy.json
+// --- state, in <home>/.homebot/tidy.json (v2)
 
 const stateFile = (home: string) => join(home, ".homebot", "tidy.json");
 
-function readState(home: string): State {
+function writeState(home: string, state: State) {
+  state.runs = state.runs.slice(-MAX_RUNS);
+  mkdirSync(join(home, ".homebot"), { recursive: true });
+  const file = stateFile(home);
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
+  renameSync(`${file}.tmp`, file);
+}
+
+/** Reads v2 state, lazily and idempotently migrating v1 `tidy.json` + `.homebot/snapshots/` when encountered. */
+export function readState(home: string): State {
+  const file = stateFile(home);
+  if (!existsSync(file)) return { v: 2, runs: [] };
+  let json: unknown;
   try {
-    const json = JSON.parse(readFileSync(stateFile(home), "utf8"));
-    if (json && typeof json === "object") return { ...json, runs: json.runs ?? [], history: json.history ?? [] };
-  } catch {}
-  return { runs: [], history: [] };
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return { v: 2, runs: [] };
+  }
+  if (!json || typeof json !== "object") return { v: 2, runs: [] };
+  const raw = json as Record<string, unknown>;
+  if (raw.v === 2) {
+    return {
+      v: 2,
+      ...(typeof raw.through === "number" ? { through: raw.through } : {}),
+      ...(typeof raw.firstFrom === "number" ? { firstFrom: raw.firstFrom } : {}),
+      ...(typeof raw.checkedAt === "number" ? { checkedAt: raw.checkedAt } : {}),
+      ...(typeof raw.offeredAt === "number" ? { offeredAt: raw.offeredAt } : {}),
+      runs: Array.isArray(raw.runs) ? (raw.runs as Run[]) : [],
+      ...(typeof raw.lastChangeId === "string" ? { lastChangeId: raw.lastChangeId } : {}),
+      ...(typeof raw.turnedOff === "string" ? { turnedOff: raw.turnedOff } : {}),
+    };
+  }
+  // Lazy v1 -> v2 migration: back up tidy.json once to tidy.v1.json, migrate changes, then commit v2.
+  // Never swallow errors here so a failed migration cannot wipe v1 state on the next updateState().
+  const backup = join(home, ".homebot", "tidy.v1.json");
+  if (!existsSync(backup)) copyFileSync(file, backup);
+  const history: LegacyV1Row[] = Array.isArray(raw.history) ? (raw.history as LegacyV1Row[]) : [];
+  const last: LegacyV1Last | undefined = raw.last && typeof raw.last === "object" ? (raw.last as LegacyV1Last) : undefined;
+  const lastChangeId = migrateLegacyHistory(home, history, last);
+  const v2: State = {
+    v: 2,
+    ...(typeof raw.through === "number" ? { through: raw.through } : {}),
+    ...(typeof raw.firstFrom === "number" ? { firstFrom: raw.firstFrom } : {}),
+    ...(typeof raw.checkedAt === "number" ? { checkedAt: raw.checkedAt } : {}),
+    ...(typeof raw.offeredAt === "number" ? { offeredAt: raw.offeredAt } : {}),
+    runs: Array.isArray(raw.runs) ? (raw.runs as Run[]) : [],
+    ...(lastChangeId ? { lastChangeId } : {}),
+    ...(typeof raw.turnedOff === "string" ? { turnedOff: raw.turnedOff } : {}),
+  };
+  writeState(home, v2);
+  return v2;
 }
 
 /** Read-modify-write; a run this daemon no longer has going (a restart, a reload) is closed as unfinished. */
@@ -109,12 +153,7 @@ function updateState(home: string, botId: string, fn: (s: State) => void) {
   const state = readState(home);
   if (!active.has(botId)) for (const r of state.runs) if (r.endedAt === undefined) Object.assign(r, { endedAt: Date.now(), error: "The tidy-up was cut off before it finished." });
   fn(state);
-  state.runs = state.runs.slice(-MAX_RUNS);
-  state.history = state.history.filter((r) => Date.now() - r.at < KEEP_MS);
-  mkdirSync(join(home, ".homebot"), { recursive: true });
-  const file = stateFile(home);
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(`${file}.tmp`, file);
+  writeState(home, state);
   return state;
 }
 
@@ -199,14 +238,6 @@ async function chatsSince(paseo: PaseoApi, botId: string, since: number): Promis
   return chats;
 }
 
-function readText(file: string) {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 // --- the AutoDream run
 
 class Failed extends Error {}
@@ -214,9 +245,9 @@ class Failed extends Error {}
 /**
  * The AutoDream run uses the main chat's provider, model and thinking option, with unattended file-editing
  * access scoped inside the isolated staging directory (`cwd`):
- * - Claude Code: `acceptEdits` + built-in file tools only (`Read,Edit,Write,Glob,Grep`, no Bash/Web/MCP).
+ * - Claude Code: `acceptEdits` + built-in file tools only (`Read,Edit,Write,Glob,Grep`, MCP blocked).
  * - Codex: `workspace-write` sandbox locked to `cwd`, `approval_policy: "never"`, `web_search: "disabled"`.
- * - Antigravity: `full-access` (staging is outside `<home>` and post-run guards verify `<home>` integrity).
+ * - Antigravity: `accept-edits` (file edits in workspace only; no unattended shell or desktop MCP).
  * - Any other harness (pi, opencode, etc.): base config in staging `cwd`.
  */
 async function dreamConfig(paseo: PaseoApi, marker: HomebotJson) {
@@ -265,24 +296,6 @@ async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagi
   }
 }
 
-function pinnedSnapshots(history: readonly Row[]): Set<string> {
-  const ids = new Set<string>();
-  for (const r of history.slice(-10)) {
-    if (r.snapshotId) ids.add(r.snapshotId);
-  }
-  return ids;
-}
-
-interface AppliedDream {
-  changed: boolean;
-  rowId: string;
-  afterHash?: string;
-  made: Change;
-  files: TidyFileChange[];
-  note: string;
-  summary: Omit<TidySummary, "at" | "tookMs" | "chats" | "rowId">;
-}
-
 async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"]) {
   const startedAt = Date.now();
   const state = readState(home);
@@ -308,13 +321,16 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
   const awake = performance.now();
   const slept = () => Date.now() - startedAt - (performance.now() - awake) > 60_000;
   let outcome: Partial<Run>;
-  let done: AppliedDream | null = null;
+  let committed: ChangeRecord | null = null;
+  let applied = false;
   let staging: Staging | undefined;
+  const changeId = randomUUID();
+  let backupSaved = false;
   try {
     staging = prepareStaging(home, botId, chats);
-    const rowId = randomUUID();
-    // Save a pre-run backup snapshot before launching the agent so even an aborted/refused run is recoverable.
-    saveSnapshot(home, rowId, staging.beforeFiles);
+    // Save a pre-run backup snapshot before launching the agent so even a refused/aborted run is recoverable.
+    saveBeforeSnapshot(home, changeId, staging.beforeFiles);
+    backupSaved = true;
     const today = dateOf(startedAt);
     const prompt = dreamPrompt(home, staging, today);
     const reply = await runDreamAgent(paseo, botId, home, staging.dir, prompt);
@@ -322,7 +338,6 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
     if ("refused" in validated) throw new Failed(validated.refused);
     const { result } = validated;
     const note = extractNote(reply);
-    let afterHash: string | undefined;
     if (result.changed) {
       ensureTidyLog(
         staging.beforeFiles,
@@ -337,67 +352,71 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"])
         },
         staging.skippedPaths,
       );
-      syncMemoryTree(home, result.candidate, staging.beforeFiles);
-      afterHash = hashMemoryTree(join(home, "memory"));
-    } else {
-      rmSync(snapshotPath(home, rowId), { recursive: true, force: true });
-    }
-    const beforeArchiveFacts = facts(staging.beforeFiles.get("archive.md") ?? "").length;
-    const afterArchiveFacts = facts(result.candidate.get("archive.md") ?? "").length;
-    done = {
-      changed: result.changed,
-      rowId,
-      afterHash,
-      made: result.memoryDiff,
-      files: result.files,
-      note,
-      summary: {
+      const afterHash = hashMemoryMap(result.candidate);
+      const beforeArchiveFacts = facts(staging.beforeFiles.get("archive.md") ?? "").length;
+      const afterArchiveFacts = facts(result.candidate.get("archive.md") ?? "").length;
+      const counts = diffCounts(
+        groupMemoryDiff(
+          result.memoryDiff.added.map((l) => l.line),
+          result.memoryDiff.removed.map((l) => l.line),
+        ),
+      );
+      const now = Date.now();
+      const record: ChangeRecord = {
+        v: 2,
+        id: changeId,
+        at: now,
+        by: "tidy-up",
+        runId: run.id,
+        chats: chats.length,
+        tookMs: now - startedAt,
         ...(note ? { note } : {}),
         files: result.files,
-        learned: result.memoryDiff.added.map((l) => factText(l.line)),
-        replaced: result.memoryDiff.removed.map((l) => factText(l.line)),
-        filed: [],
+        afterHash,
+        counts,
         moved: Math.max(0, afterArchiveFacts - beforeArchiveFacts),
-        merged: 0,
         refreshed: result.refreshed,
         dropped: result.dropped,
-      },
-    };
-    outcome = { changed: result.changed };
+      };
+      // Write change metadata + after/ before mutating live memory/, rolling back metadata if sync fails.
+      commitChangeRecord(home, record, staging.beforeFiles, result.candidate);
+      try {
+        syncMemoryTree(home, result.candidate, staging.beforeFiles);
+      } catch (error) {
+        rollbackChangeCommit(home, changeId);
+        throw error;
+      }
+      committed = record;
+    } else {
+      removeChangeDir(home, changeId);
+    }
+    applied = true;
+    outcome = { changed: result.changed, ...(committed ? { changeId: committed.id } : {}) };
   } catch (error) {
     if (!(error instanceof Failed)) console.error(`[homebot] tidy-up ${botId} failed:`, error);
     const message = error instanceof Failed ? error.message : "The tidy-up could not be applied.";
-    const transient = slept() || message === DREAM_FAILURES.concurrentChange;
+    const slot = slotOf(startedAt);
+    const priorConcurrent = state.runs.filter((r) => r.startedAt >= slot && r.error === DREAM_FAILURES.concurrentChange).length;
+    const isTransientConcurrent = message === DREAM_FAILURES.concurrentChange && priorConcurrent < MAX_CONCURRENT_RETRIES;
     outcome = slept()
       ? { error: "The host slept during the tidy-up; it tries again.", asleep: true }
-      : { error: message, ...(transient ? { asleep: true } : {}) };
+      : { error: message, ...(isTransientConcurrent ? { asleep: true } : {}) };
   } finally {
     if (staging) cleanupStaging(staging.dir);
   }
   const state2 = updateState(home, botId, (s) => {
     const r = s.runs.find((x) => x.id === run.id);
     if (r) Object.assign(r, { endedAt: Date.now(), ...outcome });
-    if (!done) return;
+    if (!applied) return;
     // A tidy-up that applied moves the chats it read behind it.
     s.through = startedAt;
     delete s.firstFrom;
-    if (!done.changed) return;
-    const row: Row = {
-      id: done.rowId,
-      at: Date.now(),
-      by: "tidy-up",
-      change: done.made,
-      snapshotId: done.rowId,
-      ...(done.afterHash ? { afterHash: done.afterHash } : {}),
-      files: done.files,
-      ...(done.note ? { note: done.note } : {}),
-    };
-    s.history.push(row);
-    s.last = { at: Date.now(), tookMs: Date.now() - startedAt, chats: chats.length, rowId: row.id, ...done.summary };
+    if (committed) s.lastChangeId = committed.id;
   });
-  pruneSnapshots(home, pinnedSnapshots(state2.history));
+  pruneChanges(home);
+  const backupNote = outcome.error && backupSaved ? ` (pre-run backup: .homebot/changes/${changeId}/before)` : "";
   console.log(
-    `[homebot] tidy-up ${botId}: ${outcome.error ?? `${chats.length} chats, +${done?.made.added.length ?? 0} −${done?.made.removed.length ?? 0}, ${done?.files.length ?? 0} files`}`,
+    `[homebot] tidy-up ${botId}: ${outcome.error ? `${outcome.error}${backupNote}` : `${chats.length} chats, ${committed ? `${committed.counts.added}+ ${committed.counts.merged}m ${committed.counts.updated}u ${committed.counts.removed}-, ${committed.files.length} files` : "no change"}`}`,
   );
   // Too many failures in a row turn it off; turning it on again starts a new streak.
   const marker = readMarker(home);
@@ -455,55 +474,67 @@ export function startTidyTimer() {
   return () => clearInterval(timer);
 }
 
+function summaryFromRecord(rec: ChangeRecord): TidySummary {
+  return {
+    at: rec.at,
+    tookMs: rec.tookMs ?? 0,
+    chats: rec.chats ?? 0,
+    changeId: rec.id,
+    ...(rec.note ? { note: rec.note } : {}),
+    files: rec.files,
+    counts: rec.counts,
+    moved: rec.moved,
+    refreshed: rec.refreshed,
+    dropped: rec.dropped,
+  };
+}
+
+/** Lightweight status payload for polling: reads tidy.json + change headers only (no directory hashing, no diff lines). */
 export function tidyStatus(botId: string, home: string): TidyStatus {
   const marker = readMarker(home);
   const setting = marker ? settingOf(marker) : { on: false, every: "night" as const };
   const state = readState(home);
   const run = state.runs.findLast((r) => r.endedAt !== undefined);
-  const undone = new Set(state.history.flatMap((r) => (r.of ? [r.of] : [])));
-  const latest = state.history.at(-1);
-  const liveHash = hashMemoryTree(join(home, "memory"));
+  const changes = listChanges(home);
+  const lastRec = (state.lastChangeId ? readChangeRecord(home, state.lastChangeId) : null) ?? changes.find((c) => c.by === "tidy-up") ?? null;
   return {
     on: setting.on,
     every: setting.every,
     running: active.has(botId),
     turnedOff: !setting.on && state.turnedOff ? state.turnedOff : null,
-    last: state.last ?? null,
+    last: lastRec ? summaryFromRecord(lastRec) : null,
     lastRun: run ? { at: run.endedAt!, by: run.by, chats: run.chats ?? 0, changed: !!run.changed, error: run.error ?? null } : null,
-    history: state.history
-      .slice(-10)
-      .reverse()
-      .map((r) => {
-        if (r.snapshotId) {
-          const hasSnap = snapshotExists(home, r.snapshotId);
-          const atSnapshot = hasSnap && latest?.by === "undo" && latest.of === r.id && latest.afterHash === liveHash;
-          const overwritesNewer = hasSnap && (r.id !== latest?.id || !r.afterHash || r.afterHash !== liveHash);
-          return {
-            id: r.id,
-            at: r.at,
-            by: r.by ?? "tidy-up",
-            added: r.change.added.map((l) => l.line),
-            removed: r.change.removed.map((l) => l.line),
-            undone: false,
-            ...(r.note ? { note: r.note } : {}),
-            ...(r.files?.length ? { files: r.files } : {}),
-            ...(hasSnap ? { snapshot: true } : { snapshotExpired: true }),
-            ...(atSnapshot ? { atSnapshot: true } : {}),
-            ...(overwritesNewer ? { overwritesNewer: true } : {}),
-          };
-        }
-        return {
-          id: r.id,
-          at: r.at,
-          by: r.by ?? "tidy-up",
-          added: r.change.added.map((l) => l.line),
-          removed: r.change.removed.map((l) => l.line),
-          undone: undone.has(r.id),
-          ...(r.note ? { note: r.note } : {}),
-          ...(r.files?.length ? { files: r.files } : {}),
-        };
-      }),
+    changeCount: changes.length,
   };
+}
+
+/** On-demand history list with exact MEMORY.md diffs computed from `.homebot/changes/<id>/` (never polled). */
+export function tidyHistory(_botId: string, home: string): { rows: TidyHistoryRow[] } {
+  readState(home); // ensures lazy v1 -> v2 migration has run
+  const changes = listChanges(home);
+  const latest = changes[0];
+  const liveHash = hashMemoryTree(join(home, "memory"));
+  const rows: TidyHistoryRow[] = changes.map((rec) => {
+    const restorable = hasBeforeSnapshot(home, rec.id);
+    const atSnapshot = restorable && latest?.by === "restore" && latest.of === rec.id && latest.afterHash === liveHash;
+    const overwritesNewer = restorable && (rec.id !== latest?.id || !rec.afterHash || rec.afterHash !== liveHash);
+    const { added, removed } = changeMemoryLines(home, rec);
+    return {
+      id: rec.id,
+      at: rec.at,
+      by: rec.by,
+      ...(rec.of ? { of: rec.of } : {}),
+      ...(rec.note ? { note: rec.note } : {}),
+      files: rec.files,
+      counts: rec.counts,
+      added,
+      removed,
+      restorable,
+      ...(atSnapshot ? { atSnapshot: true } : {}),
+      ...(overwritesNewer ? { overwritesNewer: true } : {}),
+    };
+  });
+  return { rows };
 }
 
 export async function tidyNow(paseo: PaseoApi, botId: string, home: string) {
@@ -514,54 +545,27 @@ export async function tidyNow(paseo: PaseoApi, botId: string, home: string) {
 }
 
 /**
- * Full-directory snapshot Undo for AutoDream rows (restores the whole memory/ folder from
- * `.homebot/snapshots/<snapshotId>/`, saving a backup snapshot so Undo itself can be undone).
- * Falls back to Orca's line-level Undo on MEMORY.md for legacy rows created before snapshots.
+ * Full-directory Time Machine Restore: restores `<home>/memory/` from `.homebot/changes/<rowId>/before/`
+ * while preserving and appending to `memory/tidy-log.md`, and saves the pre-restore live state as a new
+ * reversible change directory.
  */
 export async function tidyUndo(paseo: PaseoApi, botId: string, home: string, rowId: string) {
-  if (active.has(botId)) throw new Error("A tidy-up is running; undo when it is done.");
+  if (active.has(botId)) throw new Error("A tidy-up is running; restore when it is done.");
   if (await busy(paseo, botId)) throw new Error("A chat of this bot is working; try again when it is idle.");
-  const rows = readState(home).history;
-  const index = rows.findIndex((r) => r.id === rowId);
-  const row = rows[index];
-  if (!row) throw new Error("That change is no longer in the history.");
+  if (active.has(botId)) throw new Error("A tidy-up is running; restore when it is done.");
+  readState(home); // ensures lazy v1 -> v2 migration has run
+  const target = readChangeRecord(home, rowId);
+  if (!target) throw new Error("That change is no longer in the history.");
+  if (!hasBeforeSnapshot(home, rowId)) throw new Error("This change has no snapshot on disk and cannot be restored.");
 
-  if (row.snapshotId) {
-    if (!snapshotExists(home, row.snapshotId)) throw new Error("The snapshot for this change has expired.");
-    const latest = rows.at(-1);
-    const liveHash = hashMemoryTree(join(home, "memory"));
-    if (latest?.by === "undo" && latest.of === rowId && latest.afterHash === liveHash) {
-      throw new Error("Already restored to this snapshot.");
-    }
-    const undoId = randomUUID();
-    const restored = restoreSnapshot(home, row.snapshotId, undoId);
-    const afterHash = hashMemoryTree(join(home, "memory"));
-    const made = diff(restored.beforeMemory, restored.afterMemory);
-    const state2 = updateState(home, botId, (s) => {
-      s.history.push({
-        id: undoId,
-        at: Date.now(),
-        by: "undo",
-        of: rowId,
-        change: made,
-        snapshotId: undoId,
-        afterHash,
-        files: restored.files,
-      });
-    });
-    pruneSnapshots(home, pinnedSnapshots(state2.history));
-    return { ok: true as const };
+  const latest = listChanges(home)[0];
+  const liveHash = hashMemoryTree(join(home, "memory"));
+  if (latest?.by === "restore" && latest.of === rowId && latest.afterHash === liveHash) {
+    throw new Error("Already restored to this snapshot.");
   }
 
-  if (rows.some((r) => r.of === rowId)) throw new Error("Already undone.");
-
-  const later = new Set(rows.slice(index + 1).flatMap((r) => [...r.change.added, ...r.change.removed].flatMap((l) => keyOf(l.line) ?? [])));
-  const file = join(home, "memory", "MEMORY.md");
-  const live = readText(file) ?? "";
-  const next = apply(live, undoChange(row.change, live, later));
-  if (next === live) throw new Error("Nothing of that change is left to undo.");
-  writeFileSync(file, next);
-  updateState(home, botId, (s) => void s.history.push({ id: randomUUID(), at: Date.now(), by: "undo", of: rowId, change: diff(live, next) }));
+  restoreChange(home, rowId, randomUUID(), dateOf(Date.now()));
+  pruneChanges(home);
   return { ok: true as const };
 }
 

@@ -24,6 +24,7 @@ import {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { type DiffGroup, type DiffPair, diffCountsText, displayLine, groupMemoryDiff } from "../shared/memory-diff";
 import {
   type TidyStatus,
   botChannelsRpc,
@@ -33,6 +34,7 @@ import {
   botRetireRpc,
   botSetChannelsRpc,
   botSetMainRpc,
+  tidyHistoryRpc,
   tidyNowRpc,
   tidySetRpc,
   tidyStatusRpc,
@@ -62,6 +64,8 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     pill: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: c.border },
     segments: { flexDirection: "row" as const, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: c.border, borderRadius: 7, overflow: "hidden" as const },
     selected: c.surface2,
+    pair: { borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 10, gap: 4 },
+    sectionLabel: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, textTransform: "uppercase" as const, letterSpacing: 0.4, marginTop: 4 },
     colors: c,
   };
 }
@@ -204,18 +208,70 @@ function fileChangeLine(f: { path: string; status: "added" | "updated" | "remove
 }
 
 function summaryLines(last: NonNullable<TidyStatus["last"]>): Change[] {
-  const files = (last.files ?? []).filter((f) => !(last.moved && f.path === "archive.md"));
+  const files = last.files.filter((f) => !(last.moved && f.path === "archive.md"));
   return [
     ...(last.note ? [["Sparkles", last.note] as Change] : []),
     ...files.map(fileChangeLine),
-    ...last.learned.map((t): Change => ["Plus", t]),
-    ...last.replaced.map((t): Change => ["Minus", t, true]),
-    ...last.filed.map((f): [string, string] => ["ArrowRight", `${plural(f.count, "line")} filed to memory/${f.topic}.md`]),
     ...(last.moved ? [["ArrowRight", `${plural(last.moved, "line")} moved to memory/archive.md`] as [string, string]] : []),
     ...(last.refreshed ? [["ArrowUp", `${plural(last.refreshed, "line")} in use, moved up`] as [string, string]] : []),
-    ...(last.merged ? [["Merge", `${plural(last.merged, "repeated line")} merged`] as [string, string]] : []),
     ...(last.dropped ? [["EyeOff", `${plural(last.dropped, "secret-looking line")} left out`] as [string, string]] : []),
   ];
+}
+
+function PairBlock({ pair, styles }: { pair: DiffPair; styles: Styles }) {
+  return (
+    <View style={styles.pair}>
+      {pair.kind === "merged" ? <Text style={styles.hint}>{`Merged ${pair.from.length} → 1`}</Text> : null}
+      {pair.from.map((line, i) => (
+        <Line key={`f${i}`} icon="Minus" text={displayLine(line)} struck styles={styles} />
+      ))}
+      <Line icon="ArrowRight" text={displayLine(pair.to)} styles={styles} />
+    </View>
+  );
+}
+
+/** Structured, lineage-aware MEMORY.md diff: Added, Updated/Merged pairs, Removed, and collapsible Minor tweaks. */
+function MemoryDiffView({ group, styles }: { group: DiffGroup; styles: Styles }) {
+  const [showMinor, setShowMinor] = useState(false);
+  return (
+    <View style={[styles.stack, { borderTopWidth: 1, borderTopColor: styles.colors.border, gap: 10 }]}>
+      {group.added.length ? (
+        <View style={{ gap: 6 }}>
+          <Text style={styles.sectionLabel}>{`Added (${group.added.length})`}</Text>
+          {group.added.map((l, i) => (
+            <Line key={`a${i}`} icon="Plus" text={displayLine(l)} styles={styles} />
+          ))}
+        </View>
+      ) : null}
+      {group.changed.length ? (
+        <View style={{ gap: 8 }}>
+          <Text style={styles.sectionLabel}>{`Updated & merged (${group.changed.length})`}</Text>
+          {group.changed.map((pair, i) => (
+            <PairBlock key={`c${i}`} pair={pair} styles={styles} />
+          ))}
+        </View>
+      ) : null}
+      {group.removed.length ? (
+        <View style={{ gap: 6 }}>
+          <Text style={styles.sectionLabel}>{`Removed / moved (${group.removed.length})`}</Text>
+          {group.removed.map((l, i) => (
+            <Line key={`r${i}`} icon="Minus" text={displayLine(l)} struck styles={styles} />
+          ))}
+        </View>
+      ) : null}
+      {group.polished.length ? (
+        <View style={{ gap: 8 }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showMinor }} onPress={() => setShowMinor(!showMinor)} style={styles.trailing}>
+            <Icon name={showMinor ? "ChevronUp" : "ChevronDown"} size={14} color={styles.muted} />
+            <Text style={styles.hint}>{`${showMinor ? "Hide" : "Show"} ${plural(group.polished.length, "minor edit")} (date / wording / pointer)`}</Text>
+          </Pressable>
+          {showMinor
+            ? group.polished.map((pair, i) => <PairBlock key={`p${i}`} pair={pair} styles={styles} />)
+            : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function Line({ icon, text, struck, styles }: { icon: string; text: string; struck?: boolean; styles: Styles }) {
@@ -239,19 +295,31 @@ function Disclosure({ label, open, onToggle, styles }: { label: string; open: bo
   );
 }
 
-/** Nightly memory tidy-up: its switch, Tidy now, what the last one changed, and Undo for each change. */
+/** Nightly memory tidy-up: its switch, Tidy now, compact last summary, and on-demand History with snapshot Restore. */
 function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const status = useRpc(tidyStatusRpc);
+  const historyRpc = useRpc(tidyHistoryRpc);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmRowId, setConfirmRowId] = useState<string | null>(null);
+  const [lastDiffOpen, setLastDiffOpen] = useState(false);
+  const [openRowDiffs, setOpenRowDiffs] = useState<Record<string, boolean>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const query = useQuery({ queryKey: ["homebot.tidy", botId], queryFn: () => status({ botId }), refetchInterval: (q) => (q.state.data?.running ? 3_000 : 20_000) });
-  const refetch = () => void query.refetch();
+  const data = query.data;
+  const historyQuery = useQuery({
+    queryKey: ["homebot.tidy.history", botId, data?.changeCount ?? 0, data?.last?.changeId ?? ""],
+    queryFn: () => historyRpc({ botId }),
+    enabled: historyOpen || lastDiffOpen,
+    placeholderData: (prev) => prev,
+  });
+  const refetch = () => {
+    void query.refetch();
+    if (historyOpen || lastDiffOpen) void historyQuery.refetch();
+  };
   const now = useMutation({ mutationFn: useRpc(tidyNowRpc), onSettled: refetch });
   const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
   const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [confirmRowId, setConfirmRowId] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const data = query.data;
-  const error = query.error ?? now.error ?? set.error ?? (historyOpen ? null : undo.error);
+  const error = query.error ?? now.error ?? set.error ?? (historyOpen ? null : undo.error ?? (lastDiffOpen ? historyQuery.error : null));
   const run = data?.lastRun;
   const runText = data?.running
     ? "Tidying now…"
@@ -259,6 +327,13 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
       ? `Last run ${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
       : "Not run yet";
   const schedule = data?.on ? (data.every === "week" ? "Weekly" : "Nightly") : "Off";
+  const lastDiffSummary = data?.last ? diffCountsText(data.last.counts) : "";
+  const lastGroup = useMemo(() => {
+    if (!lastDiffOpen || !data?.last || !historyQuery.data) return null;
+    const row = historyQuery.data.rows.find((r) => r.id === data.last!.changeId);
+    if (!row || (!row.added.length && !row.removed.length)) return null;
+    return groupMemoryDiff(row.added, row.removed);
+  }, [lastDiffOpen, data?.last, historyQuery.data]);
   return (
     <SettingsSection
       title="Memory tidy-up"
@@ -273,7 +348,21 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
               ? summaryLines(data.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)
               : null}
           </View>
-          {data.history.length ? <LinkRow title="History" hint={plural(data.history.length, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
+          {lastDiffSummary ? (
+            <>
+              <Disclosure label={`MEMORY.md diff · ${lastDiffSummary}`} open={lastDiffOpen} onToggle={() => setLastDiffOpen(!lastDiffOpen)} styles={styles} />
+              {lastDiffOpen ? (
+                lastGroup ? (
+                  <MemoryDiffView group={lastGroup} styles={styles} />
+                ) : (
+                  <View style={styles.stack}>
+                    <Text style={styles.hint}>{historyQuery.isLoading ? "Loading diff…" : "Diff unavailable."}</Text>
+                  </View>
+                )
+              ) : null}
+            </>
+          ) : null}
+          {data.changeCount ? <LinkRow title="History" hint={plural(data.changeCount, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
           <Disclosure label={`Auto tidy-up · ${schedule}`} open={settingsOpen} onToggle={() => setSettingsOpen(!settingsOpen)} styles={styles} />
           {settingsOpen ? (
             <>
@@ -315,50 +404,46 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
         onOpenChange={(open) => {
           setHistoryOpen(open);
           setConfirmRowId(null);
+          if (!open) setOpenRowDiffs({});
           undo.reset();
         }}
       >
         <Modal.Content>
           {undo.error ? <Text style={[styles.error, { marginBottom: 8 }]}>{String(undo.error.message ?? undo.error)}</Text> : null}
-          {data?.history.map((row) => {
-            const isSnap = !!(row.snapshot || row.snapshotExpired);
-            const label = row.by === "undo" ? (isSnap ? "Restored" : "Undo") : "Tidy-up";
+          {historyQuery.error ? <Text style={[styles.error, { marginBottom: 8 }]}>{String(historyQuery.error.message ?? historyQuery.error)}</Text> : null}
+          {historyQuery.isLoading && !historyQuery.data ? <Text style={styles.hint}>Loading history…</Text> : null}
+          {historyQuery.data?.rows.map((row) => {
+            const label = row.by === "restore" ? "Restored" : "Tidy-up";
+            const summary = diffCountsText(row.counts);
             const parts = [ago(row.at)];
-            if (row.added.length || row.removed.length || !row.files?.length) parts.push(`+${row.added.length} −${row.removed.length}`);
-            if (row.files?.length) parts.push(plural(row.files.length, "file"));
+            if (summary) parts.push(summary);
+            else if (!row.files.length) parts.push("no index diff");
+            if (row.files.length) parts.push(plural(row.files.length, "file"));
             const hint = parts.join(" · ");
             const confirming = confirmRowId === row.id;
+            const diffOpen = !!openRowDiffs[row.id];
+            const group = diffOpen && (row.added.length || row.removed.length) ? groupMemoryDiff(row.added, row.removed) : null;
             return (
               <SettingsCard key={row.id}>
                 {row.atSnapshot ? (
                   <SettingsRow label={label} hint={`${hint} · restored to before this`} />
-                ) : row.snapshotExpired ? (
-                  <SettingsRow label={label} hint={`${hint} · snapshot expired`} />
-                ) : row.undone ? (
-                  <SettingsRow label={label} hint={`${ago(row.at)} · undone`} />
-                ) : row.snapshot ? (
-                  <SettingsAction
-                    label={label}
-                    hint={hint}
-                    actionLabel={row.by === "undo" ? "Undo restore" : "Restore"}
-                    disabled={undo.isPending || data.running}
-                    onPress={() => setConfirmRowId(confirming ? null : row.id)}
-                  />
+                ) : !row.restorable ? (
+                  <SettingsRow label={label} hint={`${hint} · view only`} />
                 ) : (
                   <SettingsAction
                     label={label}
                     hint={hint}
-                    actionLabel="Undo"
-                    disabled={undo.isPending || data.running}
-                    onPress={() => undo.mutate({ botId, rowId: row.id })}
+                    actionLabel={row.by === "restore" ? "Undo restore" : "Restore"}
+                    disabled={undo.isPending || !!data?.running}
+                    onPress={() => setConfirmRowId(confirming ? null : row.id)}
                   />
                 )}
-                {confirming && row.snapshot ? (
+                {confirming && row.restorable ? (
                   <View style={[styles.stack, { borderTopWidth: 1, borderTopColor: styles.colors.border }]}>
                     <Text style={row.overwritesNewer ? styles.error : styles.hint}>
                       {row.overwritesNewer
-                        ? "Newer tidy-ups or edits exist after this point. Restoring replaces the entire memory/ folder with the snapshot from before this change (current memory/ is backed up first)."
-                        : "Replaces the entire memory/ folder with the snapshot from before this change (current memory/ is backed up first)."}
+                        ? "Newer tidy-ups or edits exist after this point. Restoring replaces memory/ with the snapshot from before this change (tidy-log.md is kept, and current memory/ is backed up first)."
+                        : "Replaces memory/ with the snapshot from before this change (tidy-log.md is kept, and current memory/ is backed up first)."}
                     </Text>
                     <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                       <Pressable
@@ -370,7 +455,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
                       </Pressable>
                       <Pressable
                         accessibilityRole="button"
-                        disabled={undo.isPending || data.running}
+                        disabled={undo.isPending || !!data?.running}
                         onPress={() => {
                           setConfirmRowId(null);
                           undo.mutate({ botId, rowId: row.id });
@@ -382,20 +467,25 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
                     </View>
                   </View>
                 ) : null}
-                {row.note || row.files?.length || row.added.length || row.removed.length ? (
+                {row.note || row.files.length ? (
                   <View style={styles.stack}>
                     {row.note ? <Line icon="Sparkles" text={row.note} styles={styles} /> : null}
-                    {row.files?.map((f, i) => {
+                    {row.files.map((f, i) => {
                       const [icon, text, struck] = fileChangeLine(f);
                       return <Line key={`f${i}`} icon={icon} text={text} struck={struck} styles={styles} />;
                     })}
-                    {row.added.map((l, i) => (
-                      <Line key={`a${i}`} icon="Plus" text={l.replace(/^- /, "")} styles={styles} />
-                    ))}
-                    {row.removed.map((l, i) => (
-                      <Line key={`r${i}`} icon="Minus" text={l.replace(/^- /, "")} struck styles={styles} />
-                    ))}
                   </View>
+                ) : null}
+                {summary ? (
+                  <>
+                    <Disclosure
+                      label={`MEMORY.md diff · ${summary}`}
+                      open={diffOpen}
+                      onToggle={() => setOpenRowDiffs((prev) => ({ ...prev, [row.id]: !prev[row.id] }))}
+                      styles={styles}
+                    />
+                    {group ? <MemoryDiffView group={group} styles={styles} /> : null}
+                  </>
                 ) : null}
               </SettingsCard>
             );

@@ -50,6 +50,7 @@ async function check(name, fn) {
 let client, paseo, bot, home;
 const rpc = (method, input = {}) => client.invokePluginRpc("homebot", method, input);
 const status = () => rpc("bot.tidy.status", { botId: bot.botId });
+const history = () => rpc("bot.tidy.history", { botId: bot.botId });
 const memory = () => readFileSync(`${home}/memory/MEMORY.md`, "utf8");
 
 const SEED = `# Memory
@@ -107,7 +108,7 @@ try {
     assert(r2.status === "idle", `side turn: ${r2.status} ${r2.error}`);
     assert(memory() === SEED, "a chat edited MEMORY.md");
     const s = await status();
-    assert(s.on && !s.running && !s.lastRun && !s.history.length, `fresh status: ${JSON.stringify(s)}`);
+    assert(s.on && !s.running && !s.lastRun && s.changeCount === 0, `fresh status: ${JSON.stringify(s)}`);
   });
 
   await check("T1 Tidy now is refused while a chat of the bot is working", async () => {
@@ -145,7 +146,7 @@ try {
     const timeline = (await paseo.agents.ref(tidyAgent.id).timeline.refetch({ direction: "tail", limit: 200 })).entries;
     assert(timeline.some((e) => e.item.type === "tool_call"), "the AutoDream run did not use file tools");
     assert(!s.lastRun.error, `run failed: ${s.lastRun.error}`);
-    assert(s.lastRun.changed && s.history.length === 1 && s.history[0].snapshot, "nothing changed or missing snapshot");
+    assert(s.lastRun.changed && s.changeCount === 1 && s.last?.changeId, `unexpected status: ${JSON.stringify(s)}`);
     assert(readFileSync(`${home}/SOUL.md`, "utf8") === soulBefore, "SOUL.md was modified");
     const mem = memory();
     assert(/Osaka/.test(mem) && /Fridays/.test(mem), "new facts not learned");
@@ -153,26 +154,28 @@ try {
     assert(mem.includes("- [Hosts](hosts.md) — Mac mini and Ubuntu"), "an undated line was taken out");
     assert(existsSync(`${home}/memory/tidy-log.md`), "tidy-log.md was not written");
     const state = JSON.parse(readFileSync(`${home}/.homebot/tidy.json`, "utf8"));
+    assert(state.v === 2 && !("history" in state) && state.lastChangeId === s.last.changeId, `v2 tidy.json: ${JSON.stringify(state)}`);
     assert(state.through >= state.runs.at(-1).startedAt && state.firstFrom === undefined, `watermark: ${JSON.stringify(state)}`);
   });
 
-  await check("T3 Snapshot Undo: restores the entire memory/ directory cleanly and supports Undo-of-Undo", async () => {
-    const s = await status();
-    const row = s.history[0];
-    assert(row.snapshot && !row.overwritesNewer, `expected fresh snapshot row: ${JSON.stringify(row)}`);
+  await check("T3 Snapshot Restore: restores memory/, keeps & appends tidy-log.md, and supports Undo-of-Restore", async () => {
+    const h = await history();
+    const row = h.rows[0];
+    assert(row && row.restorable && !row.overwritesNewer && row.added.length > 0, `expected fresh restorable row: ${JSON.stringify(row)}`);
     const tidiedMemory = memory();
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id });
-    assert(memory() === SEED, `Undo did not restore original MEMORY.md:\n${memory()}`);
-    assert(!existsSync(`${home}/memory/tidy-log.md`), "Undo did not remove newly created tidy-log.md");
-    const after = await status();
-    assert(after.history[0].by === "undo" && after.history[0].snapshot && after.history.find((r) => r.id === row.id)?.atSnapshot, `history: ${JSON.stringify(after.history)}`);
+    assert(memory() === SEED, `Restore did not revert MEMORY.md:\n${memory()}`);
+    assert(existsSync(`${home}/memory/tidy-log.md`), "Restore deleted tidy-log.md!");
+    assert(/Restored `memory\/` to before/.test(readFileSync(`${home}/memory/tidy-log.md`, "utf8")), "Restore did not append to tidy-log.md");
+    const after = await history();
+    assert(after.rows[0].by === "restore" && after.rows[0].restorable && after.rows.find((r) => r.id === row.id)?.atSnapshot, `history: ${JSON.stringify(after.rows)}`);
     let again = "";
     await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id }).catch((e) => (again = String(e.message ?? e)));
     assert(/Already restored/.test(again), `a second immediate Restore was not refused: ${again}`);
     // Undo the Restore (redo) using the backup snapshot created on the Restored row
-    await rpc("bot.tidy.undo", { botId: bot.botId, rowId: after.history[0].id });
+    await rpc("bot.tidy.undo", { botId: bot.botId, rowId: after.rows[0].id });
     assert(memory() === tidiedMemory, "Undo-of-Restore did not bring back tidied MEMORY.md");
-    assert(existsSync(`${home}/memory/tidy-log.md`), "Undo-of-Restore did not bring back tidy-log.md");
+    assert(existsSync(`${home}/memory/tidy-log.md`), "Undo-of-Restore lost tidy-log.md");
   });
 
   await check("T4 the switch and the cadence are kept in homebot.json", async () => {

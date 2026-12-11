@@ -1,11 +1,12 @@
 // AutoDream memory consolidation: isolated staging workspace (memory/ copy + exported chats/),
-// four-phase consolidation prompt, post-run safety validation, atomic commit, and full-directory
-// snapshot Undo. Pure filesystem/text helpers using only sibling `./memory-lines`.
+// four-phase consolidation prompt, post-run safety validation, atomic commit, and per-change
+// `.homebot/changes/<id>/` storage (`change.json` + `before/` + `after/`) with full-directory Restore.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ARCHIVE, type Change, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, diff, facts, lineCount, looksSecret } from "./memory-lines";
+import { type DiffCounts, diffCounts, groupMemoryDiff } from "../shared/memory-diff";
+import { ARCHIVE, type Change, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
 
 export const TIDY_LOG = "tidy-log.md";
 const ARCHIVE_FILE = `${ARCHIVE}.md`;
@@ -13,8 +14,10 @@ const MEMORY_FILE = "MEMORY.md";
 /** Max single file size accepted from staging (256 KB); MEMORY.md itself stays within the 64 KB loader cap. */
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_MEMORY_BYTES = 64 * 1024;
-/** Snapshots retained under <home>/.homebot/snapshots/. */
-export const SNAPSHOT_KEEP = 15;
+/** Committed change directories retained under <home>/.homebot/changes/ (ordered by change.json.at). */
+export const CHANGE_KEEP = 15;
+/** Pre-run crash/refused backup dirs (without change.json) retained for manual recovery. */
+const ORPHAN_KEEP = 3;
 /** Export budget for chats written into staging/chats/ (much larger than a single-prompt dump). */
 export const DREAM_CHATS = { max: 20, chars: 24_000, total: 160_000 };
 /** Max bytes of SOUL.md embedded into the prompt as read-only identity context. */
@@ -56,6 +59,27 @@ export interface DreamValidation {
   memoryDiff: Change;
   refreshed: number;
   dropped: number;
+}
+
+/** Per-change metadata persisted at `<home>/.homebot/changes/<id>/change.json`. */
+export interface ChangeRecord {
+  v: 2;
+  id: string;
+  at: number;
+  by: "tidy-up" | "restore";
+  of?: string;
+  runId?: string;
+  chats?: number;
+  tookMs?: number;
+  note?: string;
+  files: FileChange[];
+  afterHash?: string;
+  counts: DiffCounts;
+  moved: number;
+  refreshed: number;
+  dropped: number;
+  /** Present only on pre-v2 migrated rows that had no `after/` directory on disk. */
+  legacyLines?: { added: string[]; removed: string[] };
 }
 
 export const DREAM_FAILURES = {
@@ -118,17 +142,25 @@ export function readMemoryTree(root: string): Map<string, string> {
   return scanLiveMemory(root).files;
 }
 
-/** Deterministic content hash of the entire `<home>/memory/` tree. */
-export function hashMemoryTree(root: string): string {
-  const files = readMemoryTree(root);
+/** Deterministic content hash of a memory file map, excluding `tidy-log.md`. */
+export function hashMemoryMap(files: ReadonlyMap<string, string>): string {
   const h = createHash("sha256");
   for (const [rel, content] of [...files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (rel === TIDY_LOG) continue;
     h.update(rel);
     h.update("\0");
     h.update(content);
     h.update("\0");
   }
   return h.digest("hex");
+}
+
+/**
+ * Deterministic content hash of `<home>/memory/`, excluding `tidy-log.md` so appending
+ * audit/restore log lines never triggers false "newer edits exist" warnings.
+ */
+export function hashMemoryTree(root: string): string {
+  return hashMemoryMap(readMemoryTree(root));
 }
 
 /**
@@ -210,11 +242,14 @@ const slugOf = (title: string | null, index: number) => {
 /** Stable per-bot staging directory under os.tmpdir() (owner-only 0700) so Paseo reuses one background folder. */
 export function stagingDirOf(botId: string) {
   const safe = botId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "bot";
-  const base = join(tmpdir(), `homebot-dream-${process.getuid?.() ?? "user"}`);
+  const uid = process.getuid?.();
+  const base = join(tmpdir(), `homebot-dream-${uid ?? "user"}`);
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(base, 0o700);
-  } catch {}
+  const stat = lstatSync(base);
+  if (stat.isSymbolicLink() || !stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) {
+    throw new Error(`Unsafe staging base directory: ${base}`);
+  }
+  chmodSync(base, 0o700);
   return join(base, safe);
 }
 
@@ -552,6 +587,14 @@ export function extractNote(reply: string): string {
   return cleaned.length > 260 ? `${cleaned.slice(0, 257).trimEnd()}…` : cleaned;
 }
 
+const LOG_HEADER = "# Memory Tidy Log\n\nAudit log of automatic memory consolidations (not a memory source).\n\n";
+
+function prependTidyLogText(prevLog: string | undefined, entry: string): string {
+  if (!prevLog || !prevLog.trim()) return `${LOG_HEADER}${entry}`;
+  const stripped = prevLog.replace(/^# Memory Tidy Log[^\n]*\n+(?:Audit log[^\n]*\n+)?/, "");
+  return `${LOG_HEADER}${entry}\n${stripped.trimStart()}`;
+}
+
 /** Ensures memory/tidy-log.md receives a readable entry when substantive changes happened and the agent didn't write one. */
 export function ensureTidyLog(
   beforeFiles: ReadonlyMap<string, string>,
@@ -572,102 +615,231 @@ export function ensureTidyLog(
     bullets.push(`- **Files**: ${list}`);
   }
   const entry = `## ${meta.today} · ${meta.chats} chat${meta.chats === 1 ? "" : "s"}\n${bullets.join("\n")}\n`;
-  const header = "# Memory Tidy Log\n\nAudit log of automatic memory consolidations (not a memory source).\n\n";
-  if (!prevLog || !prevLog.trim()) {
-    candidate.set(TIDY_LOG, `${header}${entry}`);
-    return;
-  }
-  const stripped = prevLog.replace(/^# Memory Tidy Log[^\n]*\n+(?:Audit log[^\n]*\n+)?/, "");
-  candidate.set(TIDY_LOG, `${header}${entry}\n${stripped.trimStart()}`);
+  candidate.set(TIDY_LOG, prependTidyLogText(prevLog, entry));
 }
 
-// --- snapshots & atomic directory sync
+/** Prepends a Restore audit entry to live `memory/tidy-log.md` (append-only; never deleted or rewound). */
+export function appendRestoreLog(
+  home: string,
+  info: { today: string; targetId: string; targetAt?: number; targetBy?: "tidy-up" | "restore" },
+  skippedPaths: ReadonlyMap<string, "symlink" | "oversized"> = new Map(),
+) {
+  const dir = join(home, "memory");
+  if (skippedPaths.has(TIDY_LOG) || hasSymlinkSegment(dir, TIDY_LOG)) return;
+  const file = join(dir, TIDY_LOG);
+  const prev = readUtf8(file) ?? undefined;
+  const when = info.targetAt ? dateOf(info.targetAt) : "earlier";
+  const kind = info.targetBy === "restore" ? "restore" : "tidy-up";
+  const entry = `## ${info.today} · restored\n- Restored \`memory/\` to before ${when} ${kind} (\`${info.targetId.slice(0, 8)}\`).\n`;
+  writeAtomic(file, prependTidyLogText(prev, entry));
+}
 
-const snapshotsRoot = (home: string) => join(home, ".homebot", "snapshots");
-export const snapshotPath = (home: string, id: string) => join(snapshotsRoot(home), id);
-export const snapshotExists = (home: string, id: string) => {
-  const dir = snapshotPath(home, id);
-  try {
-    return lstatSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-};
+// --- per-change storage in `<home>/.homebot/changes/<id>/`
 
-/** Writes a full copy of `files` into `<home>/.homebot/snapshots/<id>/`. */
-export function saveSnapshot(home: string, id: string, files: ReadonlyMap<string, string>) {
-  const dest = snapshotPath(home, id);
+const changesRoot = (home: string) => join(home, ".homebot", "changes");
+export const changeDirOf = (home: string, id: string) => join(changesRoot(home), id);
+const changeMetaFile = (home: string, id: string) => join(changeDirOf(home, id), "change.json");
+export const changeBeforeDir = (home: string, id: string) => join(changeDirOf(home, id), "before");
+export const changeAfterDir = (home: string, id: string) => join(changeDirOf(home, id), "after");
+
+function writeTree(dest: string, files: ReadonlyMap<string, string>) {
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
   for (const [rel, content] of files) {
+    if (rel === TIDY_LOG) continue;
     const full = join(dest, ...rel.split("/"));
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content, "utf8");
   }
 }
 
-/** Keeps the newest `maxKeep` snapshots plus any explicitly pinned IDs. */
-export function pruneSnapshots(home: string, keepIds: ReadonlySet<string> = new Set(), maxKeep = SNAPSHOT_KEEP) {
-  const root = snapshotsRoot(home);
-  if (!existsSync(root)) return;
-  const dirs = readdirSync(root)
-    .map((name) => {
-      const full = join(root, name);
-      try {
-        const stat = lstatSync(full);
-        return stat.isDirectory() ? { name, full, mtime: stat.mtimeMs } : null;
-      } catch {
-        return null;
-      }
-    })
-    .filter((d): d is { name: string; full: string; mtime: number } => d !== null)
-    .sort((a, b) => b.mtime - a.mtime);
+/** Saves the pre-change `<home>/memory/` tree (excluding `tidy-log.md`) under `.homebot/changes/<id>/before/`. */
+export function saveBeforeSnapshot(home: string, id: string, files: ReadonlyMap<string, string>) {
+  writeTree(changeBeforeDir(home, id), files);
+}
 
-  let kept = 0;
-  for (const d of dirs) {
-    if (kept < maxKeep || keepIds.has(d.name)) {
-      kept++;
-    } else {
-      rmSync(d.full, { recursive: true, force: true });
+/** Removes an unused/no-op change directory completely. */
+export function removeChangeDir(home: string, id: string) {
+  rmSync(changeDirOf(home, id), { recursive: true, force: true });
+}
+
+/** Removes `after/` and `change.json` while keeping `before/` intact if live sync fails mid-commit. */
+export function rollbackChangeCommit(home: string, id: string) {
+  rmSync(changeAfterDir(home, id), { recursive: true, force: true });
+  rmSync(changeMetaFile(home, id), { force: true });
+}
+
+/**
+ * Commits a change directory: writes only the modified/added files (excluding `tidy-log.md`) to `after/`,
+ * then atomically writes `change.json` last as the commit marker.
+ */
+export function commitChangeRecord(
+  home: string,
+  record: ChangeRecord,
+  beforeFiles: ReadonlyMap<string, string>,
+  afterFiles: ReadonlyMap<string, string>,
+) {
+  const written = new Map<string, string>();
+  for (const [rel, content] of afterFiles) {
+    if (rel === TIDY_LOG) continue;
+    if (beforeFiles.get(rel) !== content) written.set(rel, content);
+  }
+  if (beforeFiles.has(MEMORY_FILE) && !afterFiles.has(MEMORY_FILE)) {
+    written.set(MEMORY_FILE, "");
+  }
+  if (written.size > 0) writeTree(changeAfterDir(home, record.id), written);
+  writeAtomic(changeMetaFile(home, record.id), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+export function readChangeRecord(home: string, id: string): ChangeRecord | null {
+  try {
+    const raw = JSON.parse(readFileSync(changeMetaFile(home, id), "utf8"));
+    if (raw && typeof raw === "object" && raw.v === 2 && typeof raw.id === "string" && typeof raw.at === "number") {
+      return raw as ChangeRecord;
     }
+  } catch {}
+  return null;
+}
+
+export function hasBeforeSnapshot(home: string, id: string): boolean {
+  try {
+    return lstatSync(changeBeforeDir(home, id)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Lists all committed changes under `.homebot/changes/`, newest first by `change.json.at`. */
+export function listChanges(home: string): ChangeRecord[] {
+  const root = changesRoot(home);
+  if (!existsSync(root)) return [];
+  const out: ChangeRecord[] = [];
+  for (const entry of readdirSync(root)) {
+    const rec = readChangeRecord(home, entry);
+    if (rec) out.push(rec);
+  }
+  return out.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+}
+
+/** Computes `MEMORY.md` added/removed lines on demand from `before/` + `after/` (or `legacyLines` fallback). */
+export function changeMemoryLines(home: string, record: ChangeRecord): { added: string[]; removed: string[] } {
+  const afterMemPath = join(changeAfterDir(home, record.id), MEMORY_FILE);
+  if (existsSync(afterMemPath)) {
+    const beforeMem = readUtf8(join(changeBeforeDir(home, record.id), MEMORY_FILE)) ?? "";
+    const afterMem = readUtf8(afterMemPath) ?? "";
+    const d = diff(beforeMem, afterMem);
+    return { added: d.added.map((l) => l.line), removed: d.removed.map((l) => l.line) };
+  }
+  if (record.legacyLines) return record.legacyLines;
+  return { added: [], removed: [] };
+}
+
+/**
+ * Prunes `.homebot/changes/` by `change.json.at` (NOT filesystem mtime): keeps the newest `maxKeep`
+ * committed changes, and keeps at most `ORPHAN_KEEP` uncommitted pre-run crash/refusal backup dirs.
+ */
+export function pruneChanges(home: string, maxKeep = CHANGE_KEEP) {
+  const root = changesRoot(home);
+  if (!existsSync(root)) return;
+  const committed: { id: string; at: number }[] = [];
+  const orphans: { id: string; mtime: number }[] = [];
+
+  for (const entry of readdirSync(root)) {
+    const full = join(root, entry);
+    let stat;
+    try {
+      stat = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
+    const rec = readChangeRecord(home, entry);
+    if (rec) committed.push({ id: entry, at: rec.at });
+    else orphans.push({ id: entry, mtime: stat.mtimeMs });
+  }
+
+  committed.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+  for (const c of committed.slice(maxKeep)) {
+    rmSync(join(root, c.id), { recursive: true, force: true });
+  }
+
+  orphans.sort((a, b) => b.mtime - a.mtime);
+  for (const o of orphans.slice(ORPHAN_KEEP)) {
+    rmSync(join(root, o.id), { recursive: true, force: true });
   }
 }
 
 /**
  * Atomically syncs `<home>/memory/` to match `targetFiles`: deletes removed files FIRST (so case-only
  * renames on case-insensitive macOS APFS never delete the newly written file), then writes changed files,
- * refusing any symlink traversal along the way.
+ * refusing any symlink traversal along the way. When `preserveTidyLog` is true (Restore), `tidy-log.md`
+ * is never overwritten or deleted.
  */
-export function syncMemoryTree(home: string, targetFiles: ReadonlyMap<string, string>, currentFiles: ReadonlyMap<string, string> = readMemoryTree(join(home, "memory"))) {
+export function syncMemoryTree(
+  home: string,
+  targetFiles: ReadonlyMap<string, string>,
+  currentFiles: ReadonlyMap<string, string> = readMemoryTree(join(home, "memory")),
+  opts: { preserveTidyLog?: boolean } = {},
+) {
   const dir = join(home, "memory");
   mkdirSync(dir, { recursive: true });
-  // Verify no target or delete path traverses a live symlink before mutating disk.
+  const skip = (rel: string) => !!opts.preserveTidyLog && rel === TIDY_LOG;
+
   for (const rel of targetFiles.keys()) {
+    if (skip(rel)) continue;
     if (hasSymlinkSegment(dir, rel)) throw new Error(DREAM_FAILURES.protectedPath);
   }
   for (const rel of currentFiles.keys()) {
+    if (skip(rel)) continue;
     if (!targetFiles.has(rel) && hasSymlinkSegment(dir, rel)) throw new Error(DREAM_FAILURES.protectedPath);
   }
   // Delete removed paths before writing new ones so case-only renames (Hosts.md -> hosts.md) work on APFS.
   for (const rel of currentFiles.keys()) {
-    if (targetFiles.has(rel)) continue;
+    if (skip(rel) || targetFiles.has(rel)) continue;
     rmSync(join(dir, ...rel.split("/")), { force: true });
   }
   for (const [rel, content] of targetFiles) {
-    if (currentFiles.get(rel) === content) continue;
+    if (skip(rel) || currentFiles.get(rel) === content) continue;
     writeAtomic(join(dir, ...rel.split("/")), content);
   }
   pruneEmptyDirs(dir);
 }
 
-/** Restores `<home>/memory/` from snapshot `snapshotId`, first saving current state under `backupId` so Undo is reversible. */
-export function restoreSnapshot(home: string, snapshotId: string, backupId: string): { beforeMemory: string; afterMemory: string; files: FileChange[] } {
-  const src = snapshotPath(home, snapshotId);
-  if (!snapshotExists(home, snapshotId)) throw new Error("The snapshot for this change is no longer on disk.");
-  const targetFiles = readMemoryTree(src);
-  const currentFiles = readMemoryTree(join(home, "memory"));
-  saveSnapshot(home, backupId, currentFiles);
-  syncMemoryTree(home, targetFiles, currentFiles);
+/**
+ * Restores `<home>/memory/` from `.homebot/changes/<targetId>/before/`, saving the live state as a new
+ * reversible change directory (`restoreId`) with `before/` + `after/` + `change.json`, preserving live
+ * `memory/tidy-log.md` and appending a Restore audit entry to it.
+ */
+export function restoreChange(home: string, targetId: string, restoreId: string, today: string): ChangeRecord {
+  if (!hasBeforeSnapshot(home, targetId)) {
+    throw new Error("The snapshot for this change is no longer on disk.");
+  }
+  const targetRecord = readChangeRecord(home, targetId);
+  const liveMemoryDir = join(home, "memory");
+  const { files: currentFiles, skipped } = scanLiveMemory(liveMemoryDir);
+  const rawTarget = readMemoryTree(changeBeforeDir(home, targetId));
+  const targetFiles = new Map([...rawTarget].filter(([rel]) => rel !== TIDY_LOG));
+
+  for (const rel of targetFiles.keys()) {
+    if (collidesWithProtected(liveMemoryDir, skipped, rel)) {
+      throw new Error(DREAM_FAILURES.protectedPath);
+    }
+  }
+
+  saveBeforeSnapshot(home, restoreId, currentFiles);
+  syncMemoryTree(home, targetFiles, currentFiles, { preserveTidyLog: true });
+  appendRestoreLog(home, { today, targetId, targetAt: targetRecord?.at, targetBy: targetRecord?.by }, skipped);
+
+  const afterHash = hashMemoryTree(liveMemoryDir);
+  const beforeMemory = currentFiles.get(MEMORY_FILE) ?? "";
+  const afterMemory = targetFiles.get(MEMORY_FILE) ?? "";
+  const memoryDiff = diff(beforeMemory, afterMemory);
+  const counts = diffCounts(
+    groupMemoryDiff(
+      memoryDiff.added.map((l) => l.line),
+      memoryDiff.removed.map((l) => l.line),
+    ),
+  );
 
   const files: FileChange[] = [];
   const all = new Set([...currentFiles.keys(), ...targetFiles.keys()]);
@@ -678,9 +850,114 @@ export function restoreSnapshot(home: string, snapshotId: string, backupId: stri
     if (prev === next) continue;
     files.push({ path: rel, status: next === undefined ? "removed" : prev === undefined ? "added" : "updated" });
   }
-  return {
-    beforeMemory: currentFiles.get(MEMORY_FILE) ?? "",
-    afterMemory: targetFiles.get(MEMORY_FILE) ?? "",
+
+  const record: ChangeRecord = {
+    v: 2,
+    id: restoreId,
+    at: Date.now(),
+    by: "restore",
+    of: targetId,
     files,
+    afterHash,
+    counts,
+    moved: 0,
+    refreshed: 0,
+    dropped: 0,
   };
+  commitChangeRecord(home, record, currentFiles, targetFiles);
+  return record;
+}
+
+// --- idempotent lazy migration from v1 (`tidy.json` + `.homebot/snapshots/`) to v2 (`.homebot/changes/`)
+
+export interface LegacyV1Row {
+  id: string;
+  at: number;
+  by?: "tidy-up" | "undo";
+  of?: string;
+  change?: { added?: { line: string }[]; removed?: { line: string }[] };
+  snapshotId?: string;
+  afterHash?: string;
+  files?: FileChange[];
+  note?: string;
+}
+
+export interface LegacyV1Last {
+  at?: number;
+  tookMs?: number;
+  chats?: number;
+  rowId?: string | null;
+  note?: string;
+  files?: FileChange[];
+  moved?: number;
+  refreshed?: number;
+  dropped?: number;
+}
+
+/**
+ * Migrates v1 `history` rows and `.homebot/snapshots/<id>/` folders into `.homebot/changes/<id>/`.
+ * Idempotent: skips any change ID already present under `.homebot/changes/`. Returns `lastChangeId`.
+ */
+export function migrateLegacyHistory(home: string, history: readonly LegacyV1Row[], last?: LegacyV1Last): string | undefined {
+  const oldSnapshots = join(home, ".homebot", "snapshots");
+  let lastTidyId: string | undefined;
+
+  for (const row of history) {
+    if (!row || typeof row.id !== "string" || typeof row.at !== "number") continue;
+    const by: "tidy-up" | "restore" = row.by === "undo" ? "restore" : "tidy-up";
+    if (by === "tidy-up") lastTidyId = row.id;
+
+    // Move legacy snapshot directory into changes/<id>/before/ if it hasn't been moved yet.
+    const snapId = row.snapshotId;
+    if (snapId) {
+      const oldSnapDir = join(oldSnapshots, snapId);
+      const newBefore = changeBeforeDir(home, row.id);
+      if (existsSync(oldSnapDir) && !existsSync(newBefore)) {
+        mkdirSync(dirname(newBefore), { recursive: true });
+        try {
+          renameSync(oldSnapDir, newBefore);
+        } catch {
+          cpSync(oldSnapDir, newBefore, { recursive: true });
+          rmSync(oldSnapDir, { recursive: true, force: true });
+        }
+      }
+    }
+
+    if (readChangeRecord(home, row.id)) continue;
+
+    const addedRaw = Array.isArray(row.change?.added) ? row.change.added : [];
+    const removedRaw = Array.isArray(row.change?.removed) ? row.change.removed : [];
+    const added = addedRaw.map((l) => l?.line).filter((l): l is string => typeof l === "string");
+    const removed = removedRaw.map((l) => l?.line).filter((l): l is string => typeof l === "string");
+    const counts = diffCounts(groupMemoryDiff(added, removed));
+    const isLast = !!last && last.rowId === row.id;
+    const record: ChangeRecord = {
+      v: 2,
+      id: row.id,
+      at: row.at,
+      by,
+      ...(row.of ? { of: row.of } : {}),
+      ...(isLast && typeof last.chats === "number" ? { chats: last.chats } : {}),
+      ...(isLast && typeof last.tookMs === "number" ? { tookMs: last.tookMs } : {}),
+      ...(row.note ? { note: row.note } : isLast && last.note ? { note: last.note } : {}),
+      files: Array.isArray(row.files) ? row.files : isLast && Array.isArray(last.files) ? last.files : [],
+      // Drop v1 afterHash: v1 included tidy-log.md, so it can never match v2 hashMemoryTree.
+      counts,
+      moved: isLast && typeof last.moved === "number" ? last.moved : 0,
+      refreshed: isLast && typeof last.refreshed === "number" ? last.refreshed : 0,
+      dropped: isLast && typeof last.dropped === "number" ? last.dropped : 0,
+      ...(added.length || removed.length ? { legacyLines: { added, removed } } : {}),
+    };
+    writeAtomic(changeMetaFile(home, row.id), `${JSON.stringify(record, null, 2)}\n`);
+  }
+
+  // Clean up old snapshots directory if it is now empty.
+  if (existsSync(oldSnapshots)) {
+    try {
+      if (readdirSync(oldSnapshots).length === 0) rmSync(oldSnapshots, { recursive: true, force: true });
+    } catch {}
+  }
+
+  pruneChanges(home);
+  return (last?.rowId && readChangeRecord(home, last.rowId) ? last.rowId : undefined) ?? lastTidyId;
 }

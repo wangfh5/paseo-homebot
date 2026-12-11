@@ -20,18 +20,25 @@ registerHooks({
 const {
   DREAM_FAILURES,
   TIDY_LOG,
+  changeAfterDir,
+  changeBeforeDir,
+  changeDirOf,
+  changeMemoryLines,
   cleanupStaging,
+  commitChangeRecord,
   dreamPrompt,
   ensureTidyLog,
   extractNote,
+  hasBeforeSnapshot,
   hashMemoryTree,
+  listChanges,
+  migrateLegacyHistory,
   prepareStaging,
-  pruneSnapshots,
+  pruneChanges,
+  readChangeRecord,
   readMemoryTree,
-  restoreSnapshot,
-  saveSnapshot,
-  snapshotExists,
-  snapshotPath,
+  restoreChange,
+  saveBeforeSnapshot,
   syncMemoryTree,
   validateDream,
 } = await import("../server/dream.ts");
@@ -308,53 +315,160 @@ test("ensureTidyLog writes a fallback audit entry when needed and preserves agen
   assert.match(candidate2.get(TIDY_LOG)!, /Agent wrote this/);
 });
 
-test("snapshots restore the entire memory/ directory atomically and support Undo-of-Undo + pruning", () => {
+test("v2 changes store: before/after diffs, Restore preserves & appends tidy-log.md, prunes by at (not mtime)", () => {
   const home = makeHome();
   try {
     const before = readMemoryTree(join(home, "memory"));
     const beforeHash = hashMemoryTree(join(home, "memory"));
-    assert.equal(snapshotExists(home, "snap-1"), false);
-    saveSnapshot(home, "snap-1", before);
-    assert.equal(snapshotExists(home, "snap-1"), true);
+    assert.equal(hasBeforeSnapshot(home, "chg-1"), false);
+    saveBeforeSnapshot(home, "chg-1", before);
+    assert.equal(hasBeforeSnapshot(home, "chg-1"), true);
 
-    // Apply a multi-file consolidation
+    // Apply a multi-file consolidation + newly created tidy-log.md
     const after = new Map(before);
     after.set("MEMORY.md", "# Memory\n- 2026-12-11 New fact.\n");
     after.set("hosts.md", "# Hosts\n- Rewritten wiki.\n");
     after.set("release.md", "# Release\n- Steps.\n");
+    after.set(TIDY_LOG, "# Memory Tidy Log\n\n## 2026-12-11 · 2 chats\n- Initial consolidation.\n");
     after.delete("old-notes.md");
     syncMemoryTree(home, after, before);
-    assert.notEqual(hashMemoryTree(join(home, "memory")), beforeHash);
 
-    assert.equal(existsSync(join(home, "memory", "release.md")), true);
-    assert.equal(existsSync(join(home, "memory", "old-notes.md")), false);
+    // Appending to tidy-log.md must NOT change hashMemoryTree
+    const afterHash1 = hashMemoryTree(join(home, "memory"));
+    assert.notEqual(afterHash1, beforeHash);
+    writeFileSync(join(home, "memory", TIDY_LOG), `${readFileSync(join(home, "memory", TIDY_LOG), "utf8")}- Extra note.\n`);
+    assert.equal(hashMemoryTree(join(home, "memory")), afterHash1);
 
-    // Restore snap-1 (saving current state under snap-undo)
-    const restored = restoreSnapshot(home, "snap-1", "snap-undo");
+    commitChangeRecord(
+      home,
+      {
+        v: 2,
+        id: "chg-1",
+        at: 1_000,
+        by: "tidy-up",
+        files: [
+          { path: "hosts.md", status: "updated" },
+          { path: "old-notes.md", status: "removed" },
+          { path: "release.md", status: "added" },
+        ],
+        afterHash: afterHash1,
+        counts: { added: 1, merged: 0, updated: 0, minor: 0, removed: 4 },
+        moved: 0,
+        refreshed: 0,
+        dropped: 0,
+      },
+      before,
+      after,
+    );
+    // after/ holds ONLY changed non-tidy-log files
+    assert.equal(existsSync(join(changeAfterDir(home, "chg-1"), "MEMORY.md")), true);
+    assert.equal(existsSync(join(changeAfterDir(home, "chg-1"), "release.md")), true);
+    assert.equal(existsSync(join(changeAfterDir(home, "chg-1"), "archive.md")), false);
+    assert.equal(existsSync(join(changeAfterDir(home, "chg-1"), TIDY_LOG)), false);
+
+    // On-demand diff from before/ + after/
+    const lines = changeMemoryLines(home, readChangeRecord(home, "chg-1")!);
+    assert.equal(lines.added.length, 1);
+    assert.match(lines.added[0]!, /New fact/);
+    assert.equal(lines.removed.length, 4);
+
+    // Restore chg-1: restores entire memory/ BUT preserves live tidy-log.md and prepends a Restored entry!
+    const restoredRec = restoreChange(home, "chg-1", "chg-restore", "2026-12-11");
     assert.equal(hashMemoryTree(join(home, "memory")), beforeHash);
-    assert.deepEqual(readMemoryTree(join(home, "memory")), before);
     assert.equal(existsSync(join(home, "memory", "release.md")), false);
     assert.equal(existsSync(join(home, "memory", "old-notes.md")), true);
-    assert.ok(restored.files.some((f) => f.path === "release.md" && f.status === "removed"));
-    assert.ok(restored.files.some((f) => f.path === "old-notes.md" && f.status === "added"));
+    assert.equal(existsSync(join(home, "memory", TIDY_LOG)), true);
+    const logAfterRestore = readFileSync(join(home, "memory", TIDY_LOG), "utf8");
+    assert.match(logAfterRestore, /Restored `memory\/` to before/);
+    assert.match(logAfterRestore, /Initial consolidation/);
+    assert.ok(restoredRec.files.some((f) => f.path === "release.md" && f.status === "removed"));
+    assert.ok(restoredRec.files.some((f) => f.path === "old-notes.md" && f.status === "added"));
 
-    // Undo the Undo using snap-undo
-    restoreSnapshot(home, "snap-undo", "snap-redo");
-    assert.deepEqual(readMemoryTree(join(home, "memory")), after);
+    // Undo the Restore (redo) using chg-restore
+    restoreChange(home, "chg-restore", "chg-redo", "2026-12-11");
+    assert.equal(hashMemoryTree(join(home, "memory")), afterHash1);
+    assert.equal(existsSync(join(home, "memory", "release.md")), true);
 
-    // Prune snapshots keeping max 2 + pinned "snap-1"
-    const now = Date.now() / 1000;
-    utimesSync(snapshotPath(home, "snap-1"), now - 300, now - 300);
-    utimesSync(snapshotPath(home, "snap-undo"), now - 200, now - 200);
-    utimesSync(snapshotPath(home, "snap-redo"), now - 100, now - 100);
-    saveSnapshot(home, "snap-4", after);
-    utimesSync(snapshotPath(home, "snap-4"), now, now);
+    // Pruning orders strictly by change.json.at even when filesystem mtime is inverted!
+    saveBeforeSnapshot(home, "chg-oldest", before);
+    commitChangeRecord(
+      home,
+      { v: 2, id: "chg-oldest", at: 500, by: "tidy-up", files: [], counts: { added: 0, merged: 0, updated: 0, minor: 0, removed: 0 }, moved: 0, refreshed: 0, dropped: 0 },
+      before,
+      before,
+    );
+    const futureSec = Date.now() / 1000 + 3600;
+    utimesSync(changeDirOf(home, "chg-oldest"), futureSec, futureSec);
+    pruneChanges(home, 2);
+    const keptIds = listChanges(home).map((c) => c.id);
+    assert.equal(keptIds.length, 2);
+    assert.ok(!keptIds.includes("chg-oldest"), "pruning must use change.json.at, not mtime");
+    assert.ok(!keptIds.includes("chg-1"));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
-    pruneSnapshots(home, new Set(["snap-1"]), 2);
-    assert.equal(existsSync(snapshotPath(home, "snap-4")), true);
-    assert.equal(existsSync(snapshotPath(home, "snap-redo")), true);
-    assert.equal(existsSync(snapshotPath(home, "snap-1")), true); // pinned
-    assert.equal(existsSync(snapshotPath(home, "snap-undo")), false); // pruned
+test("v1 -> v2 lazy migration moves snapshots to changes/<id>/before, strips anchors, and is idempotent", () => {
+  const home = makeHome();
+  try {
+    const snapDir = join(home, ".homebot", "snapshots", "snap-new");
+    mkdirSync(snapDir, { recursive: true });
+    writeFileSync(join(snapDir, "MEMORY.md"), "# Memory\n- 2026-12-10 Old.\n");
+
+    const v1History = [
+      {
+        id: "orca-old",
+        at: 1000,
+        by: "tidy-up" as const,
+        change: { added: [{ line: "- 2026-12-09 Legacy line." }], removed: [] },
+      },
+      {
+        id: "snap-new",
+        at: 2000,
+        by: "tidy-up" as const,
+        snapshotId: "snap-new",
+        note: "AutoDream summary.",
+        files: [{ path: "hosts.md", status: "updated" as const }],
+        change: { added: [{ line: "- 2026-12-11 New line." }], removed: [{ line: "- 2026-12-10 Old." }] },
+      },
+    ];
+    const lastId = migrateLegacyHistory(home, v1History, { rowId: "snap-new", chats: 5, tookMs: 42_000, moved: 1, refreshed: 2, dropped: 0 });
+    assert.equal(lastId, "snap-new");
+    assert.equal(hasBeforeSnapshot(home, "snap-new"), true);
+    assert.equal(hasBeforeSnapshot(home, "orca-old"), false);
+    assert.equal(existsSync(join(home, ".homebot", "snapshots")), false);
+
+    const migratedSnap = readChangeRecord(home, "snap-new")!;
+    assert.equal(migratedSnap.chats, 5);
+    assert.equal(migratedSnap.moved, 1);
+    assert.equal(migratedSnap.afterHash, undefined);
+    assert.deepEqual(changeMemoryLines(home, migratedSnap), { added: ["- 2026-12-11 New line."], removed: ["- 2026-12-10 Old."] });
+
+    const migratedOrca = readChangeRecord(home, "orca-old")!;
+    assert.deepEqual(changeMemoryLines(home, migratedOrca), { added: ["- 2026-12-09 Legacy line."], removed: [] });
+
+    // Running migration a second time is a safe idempotent no-op
+    assert.equal(migrateLegacyHistory(home, v1History, { rowId: "snap-new" }), "snap-new");
+    assert.equal(listChanges(home).length, 2);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("restoreChange refuses to overwrite a live file that grew past 256 KB since snapshot", () => {
+  const home = makeHome();
+  try {
+    const before = readMemoryTree(join(home, "memory"));
+    saveBeforeSnapshot(home, "chg-1", before);
+    commitChangeRecord(
+      home,
+      { v: 2, id: "chg-1", at: 1_000, by: "tidy-up", files: [], counts: { added: 0, merged: 0, updated: 0, minor: 0, removed: 0 }, moved: 0, refreshed: 0, dropped: 0 },
+      before,
+      before,
+    );
+    writeFileSync(join(home, "memory", "archive.md"), `# Archive\n${"x".repeat(300_000)}\n`);
+    assert.throws(() => restoreChange(home, "chg-1", "chg-restore", "2026-12-11"), /symlinked or oversized/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
