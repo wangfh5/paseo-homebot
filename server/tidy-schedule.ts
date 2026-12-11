@@ -50,7 +50,7 @@ export function slotOf(now: number) {
 export const offsetOf = (botId: string) => createHash("sha256").update(botId).digest().readUInt32BE(0) % SPREAD_MS;
 
 /** Whether the night already had its run. A run the host's sleep cut short never uses it up. */
-function slotTaken(runs: ScheduleRun[], slot: number, now: number) {
+export function slotTaken(runs: ScheduleRun[], slot: number, now: number) {
   const since = runs.filter((r) => r.startedAt >= slot);
   if (since.some((r) => !r.asleep)) return true;
   const cut = since.at(-1);
@@ -82,4 +82,32 @@ export function failuresInARow(runs: ScheduleRun[], since = 0) {
     failed++;
   }
   return failed;
+}
+
+/** The weekly structure review: Sundays from 5 AM, after the night's tidy-ups. */
+export const RESTRUCTURE_AT = { day: 0, hour: 5 };
+
+/** The last weekly review start at or before `now`: this Sunday's 5 AM, or the one a week before. */
+export function weekSlotOf(now: number) {
+  const d = new Date(now);
+  d.setHours(RESTRUCTURE_AT.hour, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() - RESTRUCTURE_AT.day + 7) % 7));
+  d.setHours(RESTRUCTURE_AT.hour, 0, 0, 0);
+  if (d.getTime() > now) {
+    d.setDate(d.getDate() - 7);
+    d.setHours(RESTRUCTURE_AT.hour, 0, 0, 0);
+  }
+  return d.getTime();
+}
+
+/**
+ * Due from the bot's fixed point after Sunday 5 AM until the next Sunday, unless this week already had its run
+ * (a sleep-cut run never uses it up). A week the review was offered or turned on in starts next Sunday, and a
+ * host asleep on Sunday catches up on its first awake tick that week.
+ */
+export function restructureDue(runs: ScheduleRun[], setting: { on: boolean; since?: number }, offeredAt: number | undefined, botId: string, now: number) {
+  if (!setting.on || offeredAt === undefined) return false;
+  const from = weekSlotOf(now);
+  if (offeredAt > from || (setting.since ?? 0) > from || now < from + offsetOf(botId)) return false;
+  return !slotTaken(runs, from, now);
 }

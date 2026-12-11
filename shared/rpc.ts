@@ -169,6 +169,28 @@ const tidyDiffCounts = z.object({
 });
 export type TidyDiffCounts = z.infer<typeof tidyDiffCounts>;
 
+/** Structure review: fact lines that moved from one memory file to another. */
+const tidyMove = z.object({ from: z.string(), to: z.string(), lines: z.number() });
+export type TidyMove = z.infer<typeof tidyMove>;
+
+/** Structure review: facts no longer found, new facts with no source, pointers to missing files, facts moved out of MEMORY.md. */
+const tidyWarnings = z.object({
+  lost: z.array(z.string()),
+  unsourced: z.array(z.string()),
+  dangling: z.array(z.string()),
+  /** MEMORY.md facts now only in topic files. */
+  demoted: z.array(z.string()).optional(),
+});
+export type TidyWarnings = z.infer<typeof tidyWarnings>;
+
+/** A deterministic structure signal (a hint for the weekly review). */
+const tidySignal = z.object({
+  kind: z.enum(["catch-all", "large", "tiny", "orphan", "dangling", "duplicate"]),
+  path: z.string(),
+  detail: z.string(),
+});
+export type TidySignal = z.infer<typeof tidySignal>;
+
 /** Compact summary of the latest substantive tidy-up (carried by the polled status RPC, no line bodies). */
 const tidySummary = z.object({
   at: z.number(),
@@ -184,32 +206,46 @@ const tidySummary = z.object({
   refreshed: z.number(),
   /** Secret-looking new lines left out. */
   dropped: z.number(),
+  moves: z.array(tidyMove).optional(),
+  warnings: tidyWarnings.optional(),
 });
 export type TidySummary = z.infer<typeof tidySummary>;
 
 const every = z.enum(["night", "week"]);
 
+const lastRun = z.object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() }).nullable();
+
 const tidyStatus = z.object({
   on: z.boolean(),
   every,
+  /** A tidy-up or structure review is running for this bot. */
   running: z.boolean(),
+  runningKind: z.enum(["tidy-up", "restructure"]).nullable(),
   /** The failure that turned it off after too many in a row; null when on or turned off by the owner. */
   turnedOff: z.string().nullable(),
   /** Header of the last tidy-up that changed something (no diff lines). */
   last: tidySummary.nullable(),
   /** The last tidy-up that ended, changed or not. */
-  lastRun: z
-    .object({ at: z.number(), by: z.enum(["night", "now"]), chats: z.number(), changed: z.boolean(), error: z.string().nullable() })
-    .nullable(),
+  lastRun,
   /** Number of stored change records available in History. */
   changeCount: z.number(),
+  /** The weekly structure review (Sundays from 5 AM). */
+  structure: z.object({
+    on: z.boolean(),
+    /** The last review that changed something. */
+    last: tidySummary.nullable(),
+    /** The last review that ended, changed or not. */
+    lastRun,
+    /** Current signals in memory/ (hints for the next review). */
+    signals: z.array(tidySignal),
+  }),
 });
 export type TidyStatus = z.infer<typeof tidyStatus>;
 
 const tidyHistoryRow = z.object({
   id: z.string(),
   at: z.number(),
-  by: z.enum(["tidy-up", "restore"]),
+  by: z.enum(["tidy-up", "restore", "restructure"]),
   of: z.string().optional(),
   note: z.string().optional(),
   files: z.array(tidyFileChange),
@@ -222,6 +258,8 @@ const tidyHistoryRow = z.object({
   atSnapshot: z.boolean().optional(),
   /** Restoring this snapshot will replace newer tidy-ups or edits made since this row. */
   overwritesNewer: z.boolean().optional(),
+  moves: z.array(tidyMove).optional(),
+  warnings: tidyWarnings.optional(),
 });
 export type TidyHistoryRow = z.infer<typeof tidyHistoryRow>;
 
@@ -237,6 +275,9 @@ export const tidyHistoryRpc = defineRpc({
 /** Starts a tidy-up now, even with no new chats; refused while one runs or a chat of the bot is working. */
 export const tidyNowRpc = defineRpc({ name: "bot.tidy.now", input: botRef, output: z.object({ accepted: z.literal(true) }) });
 
+/** Starts a structure review now; refused while a tidy-up or review runs or a chat of the bot is working. */
+export const tidyRestructureRpc = defineRpc({ name: "bot.tidy.restructure", input: botRef, output: z.object({ accepted: z.literal(true) }) });
+
 /** Restores `<home>/memory/` to the pre-change snapshot of `rowId` (preserving and appending to `memory/tidy-log.md`). */
 export const tidyUndoRpc = defineRpc({
   name: "bot.tidy.undo",
@@ -246,6 +287,6 @@ export const tidyUndoRpc = defineRpc({
 
 export const tidySetRpc = defineRpc({
   name: "bot.tidy.set",
-  input: z.object({ botId: z.string(), on: z.boolean().optional(), every: every.optional() }),
+  input: z.object({ botId: z.string(), on: z.boolean().optional(), every: every.optional(), restructure: z.boolean().optional() }),
   output: z.object({ ok: z.literal(true) }),
 });

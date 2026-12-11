@@ -197,6 +197,49 @@ try {
     }, 90_000);
     // Seen just now, after tonight's start: tidied the next night, not at once.
     assert(state.runs.length === 1, `the timer started a run: ${JSON.stringify(state.runs)}`);
+    // The weekly review is offered from now on too, and never starts at once.
+    assert(state.structure?.offeredAt, `structure review not offered: ${JSON.stringify(state.structure)}`);
+  });
+
+  const MISC_FACTS = [
+    ["Printers", "The office printer HP-4300 is on floor 3.", "HP-4300"],
+    ["Printers", "Toner orders go through the facilities ticket queue PRN.", "ticket queue PRN"],
+    ["Printers", "The colour printer in room 512 jams on cardstock.", "room 512"],
+    ["Visas", "Schengen visa applications need bank statements from the last 3 months.", "bank statements"],
+    ["Visas", "Visa photos must be 35x45 mm on a white background.", "35x45"],
+    ["Visas", "Book visa appointments through the TLScontact portal.", "TLScontact"],
+    ["Recipes", "Owner's miso soup uses awase miso and wakame.", "wakame"],
+    ["Recipes", "Owner's curry uses S&B golden curry roux.", "golden curry"],
+    ["Recipes", "Owner bakes sourdough on Saturdays.", "sourdough"],
+  ];
+  await check("T6 Structure review: splits a catch-all into per-domain files, keeps every fact, logs it, and can be restored", async () => {
+    const sections = [...new Set(MISC_FACTS.map(([h]) => h))];
+    const misc = ["# Misc", "", ...sections.flatMap((h) => [`## ${h}`, ...MISC_FACTS.filter(([x]) => x === h).map(([, f]) => `- 2026-12-0${sections.indexOf(h) + 1} ${f}`), ""])].join("\n");
+    writeFileSync(`${home}/memory/misc.md`, misc);
+    writeFileSync(`${home}/memory/MEMORY.md`, `${memory().trimEnd()}\n- 2026-12-05 Printers, visas and recipes are in \`memory/misc.md\`.\n`);
+    const before = await status();
+    assert(before.structure.signals.some((x) => x.kind === "catch-all" && x.path === "misc.md"), `no catch-all signal: ${JSON.stringify(before.structure.signals)}`);
+    await rpc("bot.tidy.restructure", { botId: bot.botId });
+    const s = await until("the review to end", async () => {
+      const st = await status();
+      return !st.running && st.structure.lastRun && st.structure.lastRun.at > Date.now() - 15 * 60_000 && st;
+    }, 11 * 60_000);
+    assert(!s.structure.lastRun.error, `review failed: ${s.structure.lastRun.error}`);
+    assert(s.structure.lastRun.changed, "review changed nothing");
+    const files = readdirSync(`${home}/memory`, { recursive: true }).filter((f) => f.endsWith(".md"));
+    const all = files.map((f) => readFileSync(`${home}/memory/${f}`, "utf8")).join("\n");
+    for (const [, , needle] of MISC_FACTS) assert(all.includes(needle), `fact lost: ${needle}`);
+    assert(!existsSync(`${home}/memory/misc.md`) || !/## Recipes[\s\S]*## Visas|## Visas[\s\S]*## Recipes/.test(readFileSync(`${home}/memory/misc.md`, "utf8")), "misc.md still mixes domains");
+    assert(/· structure review/.test(readFileSync(`${home}/memory/tidy-log.md`, "utf8")), "no structure review entry in tidy-log.md");
+    assert(s.structure.last?.moves?.some((m) => m.from === "misc.md"), `no traced moves: ${JSON.stringify(s.structure.last)}`);
+    const pointers = [...memory().matchAll(/memory\/([a-z0-9-]+\.md)/g)].map((m) => m[1]);
+    for (const p of pointers) assert(existsSync(`${home}/memory/${p}`), `dangling pointer to ${p}`);
+    const row = (await history()).rows[0];
+    assert(row.by === "restructure" && row.restorable, `history row: ${JSON.stringify(row)}`);
+    console.log(`    review: ${s.structure.last.note ?? ""} | moves ${JSON.stringify(s.structure.last.moves)} | warnings ${JSON.stringify(s.structure.last.warnings ?? null)} | files ${files.join(", ")}`);
+    await rpc("bot.tidy.undo", { botId: bot.botId, rowId: row.id });
+    assert(readFileSync(`${home}/memory/misc.md`, "utf8") === misc, "Restore did not bring misc.md back");
+    assert(/Restored `memory\/` to before .* structure review/.test(readFileSync(`${home}/memory/tidy-log.md`, "utf8")), "restore not logged as a structure review");
   });
 } finally {
   if (process.env.KEEP) console.log(cli(["plugin", "logs", "homebot"]).split("\n").filter((l) => /tidy|error|fail/i.test(l)).join("\n"));

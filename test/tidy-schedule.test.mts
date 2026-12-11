@@ -1,7 +1,7 @@
 // node --test test/tidy-schedule.test.mts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { due, failuresInARow, offsetOf, slotOf } from "../server/tidy-schedule.ts";
+import { due, failuresInARow, offsetOf, restructureDue, slotOf, weekSlotOf } from "../server/tidy-schedule.ts";
 
 const BOT = "b_00000000-0000-0000-0000-000000000000";
 const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
@@ -53,4 +53,30 @@ test("the failure streak counts back to the last success, skipping sleep-cut run
   const fail = (t: number) => ({ startedAt: t, endedAt: t + 1, error: "x" });
   assert.equal(failuresInARow([fail(0), ok, fail(3), { ...fail(5), asleep: true }, fail(7)]), 2);
   assert.equal(failuresInARow([fail(3), fail(7)], 5), 1);
+});
+
+test("the weekly review slot is the last Sunday 5 AM at or before now", () => {
+  // 2026-12-13 is a Sunday.
+  assert.equal(weekSlotOf(at(13, 5)), at(13, 5));
+  assert.equal(weekSlotOf(at(13, 4, 59)), at(6, 5));
+  assert.equal(weekSlotOf(at(11, 12)), at(6, 5));
+  assert.equal(weekSlotOf(at(19, 23)), at(13, 5));
+});
+
+test("the review is due from the bot's point after Sunday 5 AM, once a week, and waits a week when first offered", () => {
+  const on = { on: true };
+  const start = at(13, 5) + offsetOf(BOT);
+  assert.equal(restructureDue([], on, at(1, 12), BOT, start - 1), false);
+  assert.equal(restructureDue([], on, at(1, 12), BOT, start), true);
+  // Offered (deployed) on Friday the 11th: nothing until the 13th, not a catch-up of the 6th.
+  assert.equal(restructureDue([], on, at(11, 12), BOT, at(12, 9)), false);
+  assert.equal(restructureDue([], on, at(11, 12), BOT, start), true);
+  // Never offered on this host yet, off, or turned on after this week's slot.
+  assert.equal(restructureDue([], on, undefined, BOT, start), false);
+  assert.equal(restructureDue([], { on: false }, at(1, 12), BOT, start), false);
+  assert.equal(restructureDue([], { on: true, since: at(14, 9) }, at(1, 12), BOT, at(15, 9)), false);
+  // Done this week; a host asleep on Sunday catches up on Monday; a sleep-cut run is retried.
+  assert.equal(restructureDue([{ startedAt: start, endedAt: start + 60_000 }], on, at(1, 12), BOT, at(16, 9)), false);
+  assert.equal(restructureDue([{ startedAt: at(6, 6), endedAt: at(6, 6, 2) }], on, at(1, 12), BOT, at(14, 9)), true);
+  assert.equal(restructureDue([{ startedAt: start, endedAt: start + 60_000, asleep: true }], on, at(1, 12), BOT, start + 30 * 60_000), true);
 });

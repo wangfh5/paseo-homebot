@@ -48,7 +48,8 @@ export function stripLineMeta(line: string): string {
 /** Strips leading list bullet (`- ` / `* `) for clean display while keeping date and text. */
 export const displayLine = (line: string) => line.replace(/^\s*[-*]\s+/, "").trim();
 
-function tokenize(line: string): Set<string> {
+/** Distinct word / CJK-bigram tokens of a line (meta stripped), for similarity matching. */
+export function tokenize(line: string): Set<string> {
   const s = stripLineMeta(line)
     .toLowerCase()
     .replace(/[`"'()[\]{}]/g, " ");
@@ -68,7 +69,8 @@ function tokenize(line: string): Set<string> {
   return out;
 }
 
-function similarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+/** Blended Jaccard/overlap similarity of two token sets (0 when they share too little). */
+export function similarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   if (!a.size || !b.size) return 0;
   let inter = 0;
   for (const t of a) if (b.has(t)) inter++;

@@ -38,6 +38,7 @@ const {
   readChangeRecord,
   readMemoryTree,
   restoreChange,
+  restructurePrompt,
   saveBeforeSnapshot,
   syncMemoryTree,
   validateDream,
@@ -563,4 +564,33 @@ test("regression: case-only rename on APFS preserves the renamed file, and live 
     cleanupStaging(stageDir4);
     rmSync(home4, { recursive: true, force: true });
   }
+});
+
+test("structure review prompt carries the report, the 3-change limit and the move-only rules; nightly prompt warns off broad files", async () => {
+  const { scanStructure } = await import("../server/structure.ts");
+  const home = makeHome();
+  try {
+    writeFileSync(join(home, "memory", "misc.md"), "# Misc\n## Printers\n- Printer A is on floor 3.\n## Visas\n- Keep only official links.\n");
+    const staging = prepareStaging(home, "b_00000000-0000-0000-0000-000000000000", [], join(home, ".staging"));
+    const report = scanStructure(staging.beforeFiles);
+    const prompt = restructurePrompt(home, staging, report, "2026-12-13");
+    assert.match(prompt, /memory\/misc\.md — catch-all: generic name with 2 sections/);
+    assert.match(prompt, /3 most valuable structural changes/);
+    assert.match(prompt, /MOVE facts, do not rewrite them/);
+    assert.match(prompt, /## 2026-12-13 · structure review/);
+    assert.doesNotMatch(prompt, /\.\/chats\//);
+    const nightly = dreamPrompt(home, staging, "2026-12-13", report.signals);
+    assert.match(nightly, /already broad; do not add facts from a new domain/);
+    assert.match(nightly, /memory\/misc\.md — catch-all/);
+    cleanupStaging(staging.dir);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a structure review entry in tidy-log.md gets its own title", () => {
+  const before = new Map([["MEMORY.md", "# Memory\n- 2026-12-01 a\n"]]);
+  const candidate = new Map([["MEMORY.md", "# Memory\n- 2026-12-01 a\n"], ["x.md", "- moved\n"]]);
+  ensureTidyLog(before, candidate, { today: "2026-12-13", chats: 0, added: 0, removed: 0, files: [{ path: "x.md", status: "added" }], note: "", title: "structure review" });
+  assert.match(candidate.get(TIDY_LOG) ?? "", /^## 2026-12-13 · structure review$/m);
 });

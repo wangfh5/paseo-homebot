@@ -16,6 +16,8 @@ export interface HomebotJson {
   main: { provider?: string; model?: string; modeId?: string; thinkingOptionId?: string };
   /** Memory tidy-up; unset means on, every night. `since`: when it was last turned on. */
   tidyUp?: { on: boolean; every?: "night" | "week"; since?: number };
+  /** Weekly structure review (Sundays from 5 AM); unset means on. `since`: when it was last turned on. */
+  restructure?: { on: boolean; since?: number };
   /** Channel side-chat settings; `archiveAfterHours` unset means 72 (3 days), `null` means off. */
   channels?: { archiveAfterHours?: number | null };
 }

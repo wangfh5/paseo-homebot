@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type DiffCounts, diffCounts, groupMemoryDiff } from "../shared/memory-diff";
 import { ARCHIVE, type Change, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
+import { type FactMove, LOG_DIRS, type StructureReport, type StructureSignal, type TraceWarnings, signalText, structureReportText } from "./structure";
 
 export const TIDY_LOG = "tidy-log.md";
 const ARCHIVE_FILE = `${ARCHIVE}.md`;
@@ -66,7 +67,7 @@ export interface ChangeRecord {
   v: 2;
   id: string;
   at: number;
-  by: "tidy-up" | "restore";
+  by: "tidy-up" | "restore" | "restructure";
   of?: string;
   runId?: string;
   chats?: number;
@@ -80,6 +81,10 @@ export interface ChangeRecord {
   dropped: number;
   /** Present only on pre-v2 migrated rows that had no `after/` directory on disk. */
   legacyLines?: { added: string[]; removed: string[] };
+  /** Structure review: where fact lines went between files (traced by code, not reported by the agent). */
+  moves?: FactMove[];
+  /** Structure review: facts that could not be traced, new facts without a source, and dangling pointers. */
+  warnings?: TraceWarnings;
 }
 
 export const DREAM_FAILURES = {
@@ -312,7 +317,7 @@ export function cleanupStaging(dir: string) {
 }
 
 /** Four-phase AutoDream prompt tailored for isolated `./memory/` + `./chats/` consolidation. */
-export function dreamPrompt(home: string, staging: Staging, today: string): string {
+export function dreamPrompt(home: string, staging: Staging, today: string, signals: readonly StructureSignal[] = []): string {
   const soul = (readUtf8(join(home, "SOUL.md")) ?? "").trim().slice(0, SOUL_PREVIEW_CHARS);
   const memListing = staging.memoryList.length
     ? staging.memoryList.map((f) => `- memory/${f}`).join("\n")
@@ -350,9 +355,16 @@ export function dreamPrompt(home: string, staging: Staging, today: string): stri
     "- Ignore one-off troubleshooting noise, open questions, hypotheticals, work-in-progress tasks, anything from someone other than the owner, and NEVER store secrets, tokens, API keys, or passwords.",
     "",
     "## Phase 3: Consolidate & Rewrite Topic Wikis",
-    "- Reorganize, merge, deduplicate, and rewrite topic files (`memory/<topic>.md`) so they read like clean, structured, human-maintainable reference wikis rather than append-only logs.",
+    "- Merge new facts into topic files (`memory/<topic>.md`), deduplicating and rewriting the sections you touch so they read like clean, structured reference wikis rather than append-only logs.",
     `- Convert relative time words ("yesterday", "last week", "next month") into absolute \`YYYY-MM-DD\` dates using today (${today}).`,
     "- Resolve contradictions: update outdated facts to reflect the latest decision; prefer consolidating into existing topic files instead of creating tiny single-fact files (only start a new topic file when a theme has roughly 3+ related facts or multi-section detail).",
+    "- File each fact in the topic file a future chat would open for it by name. Do NOT put a fact into a broad or loosely related file just because that file exists: when recent chats bring 3+ facts about a domain no topic file covers, start a new topic file for it. Splitting or renaming existing files is left to the weekly structure review.",
+    ...(signals.some((x) => x.kind === "catch-all" || x.kind === "large")
+      ? [
+          "- These files are already broad; do not add facts from a new domain to them:",
+          ...signals.filter((x) => x.kind === "catch-all" || x.kind === "large").map((x) => `  - ${signalText(x)}`),
+        ]
+      : []),
     "- Topic filenames should be lowercase words joined by hyphens (`memory/<topic>.md`).",
     `- When retiring or replacing a meaningful dated fact, append a brief record to \`./memory/${ARCHIVE_FILE}\` (e.g. \`- YYYY-MM-DD ~~old fact~~ · replaced ${today}\` or \`- YYYY-MM-DD old fact · archived ${today}\`). Never delete or truncate existing entries in \`${ARCHIVE_FILE}\`.`,
     "",
@@ -364,6 +376,48 @@ export function dreamPrompt(home: string, staging: Staging, today: string): stri
     `- ONLY if you made real changes to \`${MEMORY_FILE}\` or topic files, prepend a concise entry at the top of \`./memory/${TIDY_LOG}\` (\`## ${today} · <N> chats\` followed by 2–5 short bullets explaining what was added, merged/rewritten, or archived and why), keeping prior entries below it. If nothing needed changing, leave all files in \`./memory/\` untouched.`,
     "",
     "When finished, reply with a concise 1–3 sentence summary of what you consolidated (or say that nothing needed changing).",
+  ].join("\n");
+}
+
+/** Weekly structure review prompt: reorganize topic files without adding, changing or dropping facts. */
+export function restructurePrompt(home: string, staging: Staging, report: StructureReport, today: string): string {
+  const soul = (readUtf8(join(home, "SOUL.md")) ?? "").trim().slice(0, SOUL_PREVIEW_CHARS);
+  const logDirs = LOG_DIRS.map((d) => `\`./memory/${d}/\``).join(", ");
+  return [
+    `Weekly memory structure review (today is ${today}).`,
+    "",
+    "You are running in an isolated staging workspace. `./memory/` is a writable copy of your bot's memory directory; Homebot validates it and syncs it back after your turn. There are no chats to read: this review changes how memory is organized, never what it says.",
+    "",
+    "STRICT BOUNDARY:",
+    "- Use ONLY file reading, editing, and writing tools. Do NOT run shell commands or external MCP tools.",
+    "- Only read and write files inside `./memory/` using relative paths. Never touch anything outside it.",
+    "- To delete a topic file (after moving all of its content elsewhere), replace its entire contents with `<!-- DELETE -->`. To rename one, write the new file and delete the old one this way.",
+    `- Leave \`./memory/${ARCHIVE_FILE}\` (append-only history), ${logDirs} (dated logs) and any \`./memory/imported-*.md\` (preserved reference imports) as they are, except that you may append facts to \`${ARCHIVE_FILE}\`.`,
+    "",
+    ...(soul ? ["Bot identity (read-only reference from SOUL.md):", "```", soul, "```", ""] : []),
+    "Structure report (computed by Homebot; these signals are hints from counting, not orders):",
+    structureReportText(report),
+    "",
+    "## Goal",
+    "Each topic file should cover ONE domain, so that a future chat looking something up can tell from the file name alone which file to open (e.g. `reimbursements.md`, `daily-briefing.md`). A file that mixes unrelated domains, or has a generic name like notes / misc / workflows, makes facts hard to find. Many tiny files are just as bad: a domain with fewer than about 3 facts belongs in a related file.",
+    "",
+    "## Steps",
+    "1. Read `./memory/MEMORY.md` and every topic file.",
+    "2. Decide the 3 most valuable structural changes, in order of value: splitting a catch-all or mixed file into per-domain files, merging tiny or overlapping files, renaming a vague file, moving misplaced facts, removing exact duplicates, fixing pointers. One split of one file into several files counts as one change.",
+    "3. Make those (at most 3) changes. If nothing clearly needs changing, change nothing.",
+    "4. Update the topic-file pointers in `./memory/MEMORY.md` (`memory/<topic>.md` mentions and `[Title](file.md)` links) so none points to a missing file and every topic file is referenced.",
+    "",
+    "## Rules",
+    "- MOVE facts, do not rewrite them: keep each fact line's wording, date and ` · from: ` marks as they are. You may write new headings and one-line file intros.",
+    "- Never add new facts, and never drop facts. Exact duplicates may be reduced to one copy. A fact that is clearly obsolete goes to `archive.md` (`- YYYY-MM-DD old fact · archived " + today + "`), not into the void.",
+    "- In `MEMORY.md`, change only topic-file pointers; keep every fact line otherwise as it is.",
+    "- Topic filenames: lowercase words joined by hyphens, named after the domain. Never create files named notes, misc, general, other, workflows, or similar.",
+    "- Homebot checks afterwards that every fact can still be found and that no new facts appeared; a review that loses many facts is discarded.",
+    "",
+    "## Log",
+    `If you changed anything, prepend an entry at the top of \`./memory/${TIDY_LOG}\` (keep prior entries below it): \`## ${today} · structure review\`, then one bullet per change (what moved where, and why), one bullet per flagged file you left alone (why it is fine as it is), and a \`Pending:\` bullet listing further changes you would suggest for a later review. If you changed nothing, leave every file untouched.`,
+    "",
+    "When finished, reply with a concise 1–3 sentence summary of the changes (or say that the structure is fine as it is).",
   ].join("\n");
 }
 
@@ -599,7 +653,7 @@ function prependTidyLogText(prevLog: string | undefined, entry: string): string 
 export function ensureTidyLog(
   beforeFiles: ReadonlyMap<string, string>,
   candidate: Map<string, string>,
-  meta: { today: string; chats: number; added: number; removed: number; files: FileChange[]; note: string },
+  meta: { today: string; chats: number; added: number; removed: number; files: FileChange[]; note: string; title?: string },
   skippedPaths: ReadonlyMap<string, "symlink" | "oversized"> = new Map(),
 ) {
   if (skippedPaths.has(TIDY_LOG)) return;
@@ -614,14 +668,14 @@ export function ensureTidyLog(
     const list = meta.files.map((f) => `\`memory/${f.path}\` (${f.status})`).join(", ");
     bullets.push(`- **Files**: ${list}`);
   }
-  const entry = `## ${meta.today} · ${meta.chats} chat${meta.chats === 1 ? "" : "s"}\n${bullets.join("\n")}\n`;
+  const entry = `## ${meta.today} · ${meta.title ?? `${meta.chats} chat${meta.chats === 1 ? "" : "s"}`}\n${bullets.join("\n")}\n`;
   candidate.set(TIDY_LOG, prependTidyLogText(prevLog, entry));
 }
 
 /** Prepends a Restore audit entry to live `memory/tidy-log.md` (append-only; never deleted or rewound). */
 export function appendRestoreLog(
   home: string,
-  info: { today: string; targetId: string; targetAt?: number; targetBy?: "tidy-up" | "restore" },
+  info: { today: string; targetId: string; targetAt?: number; targetBy?: ChangeRecord["by"] },
   skippedPaths: ReadonlyMap<string, "symlink" | "oversized"> = new Map(),
 ) {
   const dir = join(home, "memory");
@@ -629,7 +683,7 @@ export function appendRestoreLog(
   const file = join(dir, TIDY_LOG);
   const prev = readUtf8(file) ?? undefined;
   const when = info.targetAt ? dateOf(info.targetAt) : "earlier";
-  const kind = info.targetBy === "restore" ? "restore" : "tidy-up";
+  const kind = info.targetBy === "restore" ? "restore" : info.targetBy === "restructure" ? "structure review" : "tidy-up";
   const entry = `## ${info.today} · restored\n- Restored \`memory/\` to before ${when} ${kind} (\`${info.targetId.slice(0, 8)}\`).\n`;
   writeAtomic(file, prependTidyLogText(prev, entry));
 }

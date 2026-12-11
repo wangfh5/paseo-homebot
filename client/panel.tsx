@@ -26,7 +26,10 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type DiffGroup, type DiffPair, diffCountsText, displayLine, groupMemoryDiff } from "../shared/memory-diff";
 import {
+  type TidyMove,
+  type TidySignal,
   type TidyStatus,
+  type TidyWarnings,
   botChannelsRpc,
   botMainRpc,
   botMetaOf,
@@ -36,6 +39,7 @@ import {
   botSetMainRpc,
   tidyHistoryRpc,
   tidyNowRpc,
+  tidyRestructureRpc,
   tidySetRpc,
   tidyStatusRpc,
   tidyUndoRpc,
@@ -207,10 +211,33 @@ function fileChangeLine(f: { path: string; status: "added" | "updated" | "remove
   return [icon, `memory/${f.path} (${f.status})`, f.status === "removed"];
 }
 
+/** Structure review: traced fact moves between files, then anything the trace could not account for. */
+function structureLines(s: { moves?: TidyMove[]; warnings?: TidyWarnings }): Change[] {
+  const w = s.warnings;
+  const out: Change[] = (s.moves ?? []).map((m) => ["ArrowRight", `memory/${m.from} → memory/${m.to} · ${plural(m.lines, "line")}`]);
+  if (w?.lost.length) {
+    out.push(["TriangleAlert", `${plural(w.lost.length, "fact")} not found after the review (reworded or lost; Restore if lost):`]);
+    for (const l of w.lost) out.push(["Minus", l, true]);
+  }
+  if (w?.unsourced.length) {
+    out.push(["TriangleAlert", `${plural(w.unsourced.length, "new fact")} with no source in memory/:`]);
+    for (const l of w.unsourced) out.push(["Plus", l]);
+  }
+  for (const d of w?.dangling ?? []) out.push(["TriangleAlert", `MEMORY.md points to missing memory/${d}`]);
+  if (w?.demoted?.length) {
+    out.push(["TriangleAlert", `${plural(w.demoted.length, "fact")} moved out of MEMORY.md (no longer loaded at every start):`]);
+    for (const l of w.demoted) out.push(["ArrowDown", l]);
+  }
+  return out;
+}
+
+const signalLine = (s: TidySignal): Change => ["Search", `${s.kind === "duplicate" ? s.path : `memory/${s.path}`} · ${s.kind}: ${s.detail}`];
+
 function summaryLines(last: NonNullable<TidyStatus["last"]>): Change[] {
   const files = last.files.filter((f) => !(last.moved && f.path === "archive.md"));
   return [
     ...(last.note ? [["Sparkles", last.note] as Change] : []),
+    ...structureLines(last),
     ...files.map(fileChangeLine),
     ...(last.moved ? [["ArrowRight", `${plural(last.moved, "line")} moved to memory/archive.md`] as [string, string]] : []),
     ...(last.refreshed ? [["ArrowUp", `${plural(last.refreshed, "line")} in use, moved up`] as [string, string]] : []),
@@ -304,6 +331,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const [lastDiffOpen, setLastDiffOpen] = useState(false);
   const [openRowDiffs, setOpenRowDiffs] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [structureOpen, setStructureOpen] = useState(false);
   const query = useQuery({ queryKey: ["homebot.tidy", botId], queryFn: () => status({ botId }), refetchInterval: (q) => (q.state.data?.running ? 3_000 : 20_000) });
   const data = query.data;
   const historyQuery = useQuery({
@@ -319,9 +347,18 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const now = useMutation({ mutationFn: useRpc(tidyNowRpc), onSettled: refetch });
   const set = useMutation({ mutationFn: useRpc(tidySetRpc), onSettled: refetch });
   const undo = useMutation({ mutationFn: useRpc(tidyUndoRpc), onSettled: refetch });
-  const error = query.error ?? now.error ?? set.error ?? (historyOpen ? null : undo.error ?? (lastDiffOpen ? historyQuery.error : null));
+  const review = useMutation({ mutationFn: useRpc(tidyRestructureRpc), onSettled: refetch });
+  const error = query.error ?? now.error ?? set.error ?? review.error ?? (historyOpen ? null : undo.error ?? (lastDiffOpen ? historyQuery.error : null));
   const run = data?.lastRun;
-  const runText = data?.running
+  const st = data?.structure;
+  const reviewRun = st?.lastRun;
+  const reviewText =
+    data?.runningKind === "restructure"
+      ? "Reviewing structure now…"
+      : reviewRun
+        ? `Last review ${ago(reviewRun.at)}${reviewRun.by === "now" ? " (Review now)" : ""} · ${reviewRun.error ? `failed, ${reviewRun.error}` : reviewRun.changed ? "reorganized" : "structure fine, nothing changed"}`
+        : "Not run yet";
+  const runText = data?.runningKind === "tidy-up"
     ? "Tidying now…"
     : run
       ? `Last run ${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
@@ -337,7 +374,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   return (
     <SettingsSection
       title="Memory tidy-up"
-      trailing={data ? <HeaderAction icon="Sparkles" label={data.running ? "Tidying…" : "Tidy now"} disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} styles={styles} /> : null}
+      trailing={data ? <HeaderAction icon="Sparkles" label={data.runningKind === "tidy-up" ? "Tidying…" : "Tidy now"} disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} styles={styles} /> : null}
     >
       {data ? (
         <SettingsCard>
@@ -363,6 +400,49 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
             </>
           ) : null}
           {data.changeCount ? <LinkRow title="History" hint={plural(data.changeCount, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
+          {st ? (
+            <>
+              <Disclosure
+                label={`Structure review · ${st.on ? "Sundays" : "Off"}${st.signals.length ? ` · ${plural(st.signals.length, "signal")}` : ""}`}
+                open={structureOpen}
+                onToggle={() => setStructureOpen(!structureOpen)}
+                styles={styles}
+              />
+              {structureOpen ? (
+                <>
+                  <View style={styles.stack}>
+                    <Text style={styles.hint}>{reviewText}</Text>
+                    {st.last
+                      ? [
+                          ...(st.last.note ? [["Sparkles", st.last.note] as Change] : []),
+                          ...structureLines(st.last),
+                          ...st.last.files.map(fileChangeLine),
+                        ].map(([icon, text, struck], i) => <Line key={`s${i}`} icon={icon} text={text} struck={struck} styles={styles} />)
+                      : null}
+                    {st.signals.length ? <Text style={styles.sectionLabel}>{`Signals now (${st.signals.length})`}</Text> : null}
+                    {st.signals.map((sig, i) => {
+                      const [icon, text] = signalLine(sig);
+                      return <Line key={`g${i}`} icon={icon} text={text} styles={styles} />;
+                    })}
+                  </View>
+                  <SettingsSwitch
+                    label="Review structure weekly"
+                    hint={st.on ? "Sundays from 5 AM: splits mixed files, merges tiny ones, fixes pointers (at most 3 changes)" : undefined}
+                    value={st.on}
+                    disabled={set.isPending}
+                    onValueChange={(on) => set.mutate({ botId, restructure: on })}
+                  />
+                  <SettingsAction
+                    label="Review now"
+                    hint="Reorganizes topic files without changing what they say"
+                    actionLabel={data.runningKind === "restructure" ? "Reviewing…" : "Review"}
+                    disabled={data.running || review.isPending}
+                    onPress={() => review.mutate({ botId })}
+                  />
+                </>
+              ) : null}
+            </>
+          ) : null}
           <Disclosure label={`Auto tidy-up · ${schedule}`} open={settingsOpen} onToggle={() => setSettingsOpen(!settingsOpen)} styles={styles} />
           {settingsOpen ? (
             <>
@@ -413,7 +493,7 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
           {historyQuery.error ? <Text style={[styles.error, { marginBottom: 8 }]}>{String(historyQuery.error.message ?? historyQuery.error)}</Text> : null}
           {historyQuery.isLoading && !historyQuery.data ? <Text style={styles.hint}>Loading history…</Text> : null}
           {historyQuery.data?.rows.map((row) => {
-            const label = row.by === "restore" ? "Restored" : "Tidy-up";
+            const label = row.by === "restore" ? "Restored" : row.by === "restructure" ? "Structure review" : "Tidy-up";
             const summary = diffCountsText(row.counts);
             const parts = [ago(row.at)];
             if (summary) parts.push(summary);
@@ -467,9 +547,12 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
                     </View>
                   </View>
                 ) : null}
-                {row.note || row.files.length ? (
+                {row.note || row.files.length || row.moves?.length || row.warnings ? (
                   <View style={styles.stack}>
                     {row.note ? <Line icon="Sparkles" text={row.note} styles={styles} /> : null}
+                    {structureLines(row).map(([icon, text, struck], i) => (
+                      <Line key={`m${i}`} icon={icon} text={text} struck={struck} styles={styles} />
+                    ))}
                     {row.files.map((f, i) => {
                       const [icon, text, struck] = fileChangeLine(f);
                       return <Line key={`f${i}`} icon={icon} text={text} struck={struck} styles={styles} />;
