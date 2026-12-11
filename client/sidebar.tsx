@@ -182,21 +182,21 @@ export function BotsSection({ theme, host, openScreen }: PluginSidebarItemProps)
 
 /**
  * Sidebar items cannot navigate to an agent; screens can. The row opens this screen on the selected host.
- * Like any workspace, a bot whose workspace already has a focused tab on this client opens there (the thread
- * last looked at). Otherwise it opens the bot's live main chat on the bot's own host. With no live main, the
- * selected host makes one (ensureMain) when it owns the bot; a bot on another host opens its workspace
- * instead, since plugin RPCs reach only the selected host.
+ * Like any workspace, a bot opens at the tab last focused in its workspace on this client. A bot on another
+ * host always opens its workspace that way, since layouts and plugin RPCs reach only the selected host. A
+ * bot on this host whose workspace has no focused tab here opens its live main chat, made first
+ * (ensureMain) when there is none.
  */
 export function OpenChatScreen({ theme, host, params, navigation }: PluginScreenProps) {
   const openMain = useRpc(botOpenMainRpc);
   const [error, setError] = useState("");
   const { botId, agentId, workspaceId } = params;
   const serverId = params.hostId || host.id;
-  // Layouts are read on the plugin's host only; a bot on another host reads as having no tab.
+  // Layouts are read on the plugin's host only.
   const hasTab = useWorkspaceLayout(serverId === host.id ? workspaceId ?? "" : "", (s) => s.focusedTabId !== null);
   useEffect(() => {
     if (!navigation || !botId) return;
-    if (workspaceId && (hasTab || (!agentId && serverId !== host.id))) {
+    if (workspaceId && (hasTab || serverId !== host.id)) {
       navigation.openWorkspace({ workspaceId, serverId });
       return;
     }
