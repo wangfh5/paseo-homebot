@@ -41,6 +41,7 @@ export interface ScheduleClient {
   schedulePause(options: { id: string }): Promise<Reply>;
   scheduleResume(options: { id: string }): Promise<Reply>;
   scheduleRunOnce(options: { id: string }): Promise<Reply>;
+  scheduleInspect(options: { id: string }): Promise<Reply>;
   close(): unknown;
 }
 
@@ -134,7 +135,8 @@ export function decide(raw: Harness, normalized: Harness | null, state: Schedule
   if (custom) return { kind: "keep" };
   if (!state) return desired && normalized ? { kind: "adopt", follow: sameHarness(normalized, desired) } : { kind: "wait" };
   if (!sameHarness(raw, state.applied)) return { kind: "flip" };
-  if (desired && normalized && !sameHarness(normalized, desired)) return { kind: "write", harness: desired };
+  // Unchanged since the last write: it takes the target, even when its old provider can no longer be looked up.
+  if (desired && !sameHarness(normalized ?? raw, desired)) return { kind: "write", harness: desired };
   return { kind: "keep" };
 }
 
@@ -336,6 +338,17 @@ export function reconcile(paseo: PaseoApi, home: string): Promise<ScheduleList> 
         console.log(`[homebot] schedule ${s.id} was edited outside Homebot; it keeps its own harness now`);
       } else if (step.kind === "write") {
         try {
+          // Read again just before writing: an edit made while providers were being looked up wins (Paseo has no
+          // conditional update, so only the daemon round-trip is left uncovered).
+          const fresh = ok(await api.scheduleInspect({ id: s.id }), s.id);
+          const now = rawHarness(fresh);
+          if (!now || !isMine(fresh, home) || !sameHarness(now, state!.applied)) {
+            custom.add(s.id);
+            states[s.id] = { applied: now ?? raw, note: "edited" };
+            rows.push(rowOf(fresh, now ?? raw, custom, states));
+            console.log(`[homebot] schedule ${s.id} was edited outside Homebot; it keeps its own harness now`);
+            continue;
+          }
           s = ok(await api.scheduleUpdate({ id: s.id, newAgentConfig: configOf(step.harness) }), s.id);
           states[s.id] = { applied: rawHarness(s)! };
           shown = step.harness;
@@ -347,23 +360,28 @@ export function reconcile(paseo: PaseoApi, home: string): Promise<ScheduleList> 
       } else if (step.kind === "keep") {
         states[s.id] = custom.has(s.id) ? { applied: raw, note: state?.note ?? "owner" } : state!;
       }
-      rows.push({
-        id: s.id,
-        name: s.name,
-        cadence: describeCadence(s.cadence),
-        status: s.status,
-        nextRunAt: s.nextRunAt,
-        lastRunAt: s.lastRunAt,
-        harness: shown,
-        follow: !custom.has(s.id),
-        note: custom.has(s.id) ? (states[s.id]?.note ?? "owner") : null,
-        pending: step.kind === "wait",
-      });
+      rows.push(rowOf(s, shown, custom, states, step.kind === "wait"));
     }
     if (JSON.stringify(states) !== JSON.stringify(before)) writeStates(home, states);
     writeCustom(home, custom);
     return { rows, mainError, target: desired, targetUnattended };
   });
+}
+
+function rowOf(s: Schedule, shown: Harness, custom: Set<string>, states: Record<string, ScheduleState>, pending = false): ScheduleRow {
+  return {
+    id: s.id,
+    name: s.name,
+    cadence: describeCadence(s.cadence),
+    status: s.status,
+    nextRunAt: s.nextRunAt,
+    lastRunAt: s.lastRunAt,
+    harness: shown,
+    stored: rawHarness(s)!,
+    follow: !custom.has(s.id),
+    note: custom.has(s.id) ? (states[s.id]?.note ?? "owner") : null,
+    pending,
+  };
 }
 
 // --- the Bot panel's calls
@@ -429,7 +447,9 @@ export async function setScheduleHarness(
     const raw = rawHarness(s)!;
     const keep = h.modeId ?? (raw.provider === provider ? (raw.modeId ?? undefined) : undefined);
     const harness = await resolve(paseo, catalog(paseo), mainFor(provider, model, keep, thinking));
-    const updated = ok(await api.scheduleUpdate({ id: s.id, newAgentConfig: configOf(harness) }), s.id);
+    // Checked against what Paseo lists, but a "Default" model or thinking level stays unset, as in Paseo's schedule page.
+    const stored = { ...harness, model: model ? harness.model : null, thinkingOptionId: thinking ? harness.thinkingOptionId : null };
+    const updated = ok(await api.scheduleUpdate({ id: s.id, newAgentConfig: configOf(stored) }), s.id);
     const marker = readMarker(home);
     const custom = new Set(marker?.customSchedules ?? []);
     custom.add(s.id);
