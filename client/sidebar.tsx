@@ -16,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import { botIconOf, botMetaOf, botOpenMainRpc, botSyncRpc } from "../shared/rpc";
+import { OrphanCleanupModal } from "./orphan-modal";
 
 type Colors = PluginHostProps["theme"]["colors"];
 
@@ -176,6 +177,11 @@ export function BotsSection({ theme, host, openScreen }: PluginSidebarItemProps)
       {bots.map((ref) => (
         <BotRow key={ref.key} wsRef={ref} hostLabel={manyHosts ? labelOf(ref.hostId) : null} colors={c} open={open} />
       ))}
+      <OrphanCleanupModal
+        key={host.id}
+        colors={c}
+        onOpenAgent={(agentId, botId) => open({ botId, agentId, hostId: host.id })}
+      />
     </>
   );
 }
