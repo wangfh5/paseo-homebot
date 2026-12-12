@@ -5,7 +5,6 @@ import { Pressable, Text, View } from "react-native";
 import {
   type OrphanCleanupPrompt,
   type OrphanSubagent,
-  orphanArchiveRpc,
   orphanDismissRpc,
   orphanPromptsSub,
   orphanRestoreRpc,
@@ -86,14 +85,13 @@ export function OrphanCleanupModal({
   onOpenAgent?: (agentId: string, botId: string) => void;
 }) {
   const [prompts, setPrompts] = useState<OrphanCleanupPrompt[]>([]);
-  const [busy, setBusy] = useState<null | "archive" | "archive-idle" | "restore" | "dismiss">(null);
+  const [busy, setBusy] = useState<null | "restore" | "dismiss">(null);
   const [error, setError] = useState<string | null>(null);
 
   // Correlates background restore completion events so only the initiating client opens the restored tab.
   const pendingRestoreIds = useRef(new Set<string>());
   const receivedRestores = useRef(new Map<string, { agentId: string; botId: string }>());
 
-  const archive = useRpc(orphanArchiveRpc);
   const restore = useRpc(orphanRestoreRpc);
   const dismiss = useRpc(orphanDismissRpc);
 
@@ -124,9 +122,7 @@ export function OrphanCleanupModal({
   if (!prompt) return null;
 
   const total = prompt.subagents.length;
-  const safeIds = prompt.subagents.filter((s) => !s.running && !s.humanTouched).map((s) => s.id);
-  const flaggedCount = total - safeIds.length;
-  const hasSplit = flaggedCount > 0 && safeIds.length > 0;
+  const flaggedCount = prompt.subagents.filter((s) => s.running || s.humanTouched).length;
 
   const runAction = async (kind: NonNullable<typeof busy>, fn: () => Promise<void>) => {
     if (busy) return;
@@ -140,18 +136,6 @@ export function OrphanCleanupModal({
       setBusy(null);
     }
   };
-
-  const handleArchive = (mode: "idle-only" | "all", agentIds?: string[]) =>
-    void runAction(mode === "idle-only" ? "archive-idle" : "archive", async () => {
-      const res = await archive({ promptId: prompt.id, mode, ...(agentIds ? { agentIds } : {}) });
-      if (res.failed.length > 0) {
-        setError(`Could not archive ${res.failed.length} subagent${res.failed.length === 1 ? "" : "s"}: ${res.failed[0]!.error}`);
-      } else if (res.stale > 0) {
-        setError(
-          `${res.stale} subagent${res.stale === 1 ? " became" : "s became"} running or received a human reply and ${res.stale === 1 ? "was" : "were"} kept for review.`,
-        );
-      }
-    });
 
   const handleRestore = () =>
     void runAction("restore", async () => {
@@ -222,37 +206,11 @@ export function OrphanCleanupModal({
             <Text style={{ color: colors.foreground, fontSize: 13 }}>{busy === "dismiss" ? "Dismissing…" : "Keep"}</Text>
           </Pressable>
 
-          <Pressable accessibilityRole="button" disabled={!!busy} onPress={handleRestore} style={outline}>
-            <Text style={{ color: colors.foreground, fontSize: 13 }}>
+          <Pressable accessibilityRole="button" disabled={!!busy} onPress={handleRestore} style={primary}>
+            <Text style={{ color: colors.accentForeground, fontSize: 13 }}>
               {busy === "restore" ? "Restoring…" : "Restore & ask bot"}
             </Text>
           </Pressable>
-
-          {hasSplit ? (
-            <>
-              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive("all")} style={outline}>
-                <Text style={{ color: colors.foreground, fontSize: 13 }}>
-                  {busy === "archive" ? "Archiving…" : `Archive all (${total})`}
-                </Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive("idle-only", safeIds)} style={primary}>
-                <Text style={{ color: colors.accentForeground, fontSize: 13 }}>
-                  {busy === "archive-idle" ? "Archiving…" : `Archive idle (${safeIds.length})`}
-                </Text>
-              </Pressable>
-            </>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              disabled={!!busy}
-              onPress={() => handleArchive("all")}
-              style={flaggedCount > 0 ? outline : primary}
-            >
-              <Text style={{ color: flaggedCount > 0 ? colors.statusDanger : colors.accentForeground, fontSize: 13 }}>
-                {busy === "archive" ? "Archiving…" : total === 1 ? "Archive subagent" : `Archive all (${total})`}
-              </Text>
-            </Pressable>
-          )}
         </View>
       </Modal.Content>
     </Modal>

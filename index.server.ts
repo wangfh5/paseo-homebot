@@ -18,7 +18,6 @@ import {
 import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
 import {
-  archiveOrphans,
   clearOrphans,
   dismissOrphanPrompt,
   restoreAndCleanupOrphans,
@@ -38,7 +37,6 @@ import {
   botSetMainRpc,
   botSyncRpc,
   modelsRpc,
-  orphanArchiveRpc,
   orphanDismissRpc,
   orphanPromptsSub,
   orphanRestoreRpc,
@@ -92,7 +90,6 @@ export default function contribute(server: PluginServerContext) {
 
   // Post-archive orphan subagent cleanup: watch stream and user actions.
   server.handle(orphanPromptsSub, (input, context) => watchOrphanPrompts(input, context));
-  server.handle(orphanArchiveRpc, async ({ promptId, agentIds, mode }, { paseo }) => archiveOrphans(paseo, promptId, agentIds, mode));
   server.handle(orphanRestoreRpc, async ({ promptId }, { paseo }) => restoreAndCleanupOrphans(paseo, promptId));
   server.handle(orphanDismissRpc, ({ promptId }) => dismissOrphanPrompt(promptId));
 

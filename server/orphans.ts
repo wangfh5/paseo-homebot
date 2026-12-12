@@ -33,7 +33,7 @@ const pendingRecordsByParent = new Map<string, Set<Promise<unknown>>>();
 /** Serializes concurrent `checkOrphanSubagents` runs for the same archived parent. */
 const checkingByParent = new Map<string, Promise<OrphanCleanupPrompt | null>>();
 const pendingPrompts = new Map<string, OrphanCleanupPrompt>();
-/** Prompts currently executing an archive/restore/dismiss action (mutual exclusion across clients). */
+/** Prompts currently executing a restore or dismiss action (mutual exclusion across clients). */
 const inFlightPrompts = new Set<string>();
 const dismissedPromptIds = new Set<string>();
 const subscribers = new Set<Subscriber>();
@@ -414,106 +414,6 @@ export function watchOrphanPrompts(
     { once: true },
   );
   void push({ prompts: currentOrphanPrompts() }).catch(() => {});
-}
-
-/**
- * Archives all (or a selected subset) of the leftover subagents for a pending prompt.
- * Refreshes every target before archiving: refuses on refresh failure, rejects protected/reparented
- * agents, and in `idle-only` mode skips any subagent that became running or human-replied since the
- * modal opened (retaining its refreshed snapshot in the prompt for re-confirmation).
- */
-export async function archiveOrphans(
-  paseo: PaseoApi,
-  promptId: string,
-  agentIds?: string[],
-  mode: "idle-only" | "all" = "all",
-) {
-  if (inFlightPrompts.has(promptId)) throw new Error("Action already in progress");
-  const prompt = pendingPrompts.get(promptId);
-  if (!prompt) return { archived: 0, skipped: 0, stale: 0, failed: [] as Array<{ id: string; error: string }> };
-
-  inFlightPrompts.add(promptId);
-  try {
-    const byId = new Map(prompt.subagents.map((s) => [s.id, s]));
-    const targets = agentIds ? agentIds.filter((id) => byId.has(id)) : [...byId.keys()];
-
-    let archived = 0;
-    let skipped = 0;
-    let stale = 0;
-    const failed: Array<{ id: string; error: string }> = [];
-    const retained = new Map<string, OrphanSubagent>();
-
-    for (const id of targets) {
-      const snapshot = byId.get(id)!;
-      const ref = paseo.agents.ref(id);
-      const current = await ref.refresh().catch(() => null);
-      if (!current) {
-        retained.set(id, snapshot);
-        failed.push({ id, error: "Could not refresh subagent state" });
-        continue;
-      }
-      const live = current.agent;
-      if (live.archivedAt) {
-        skipped++;
-        continue;
-      }
-      if (isProtectedBotAgent(live, prompt.botId)) {
-        failed.push({ id, error: "Refused to archive protected bot agent" });
-        continue;
-      }
-      const labelParent = live.labels?.["paseo.parent-agent-id"];
-      if (labelParent && labelParent !== prompt.archivedAgentId) {
-        failed.push({ id, error: "Subagent now belongs to another parent" });
-        continue;
-      }
-      const parentMeta = botParentMetaOf(live.metadata);
-      if (parentMeta && (parentMeta.parentAgentId !== prompt.archivedAgentId || parentMeta.botId !== prompt.botId)) {
-        failed.push({ id, error: "Subagent lineage no longer matches this bot chat" });
-        continue;
-      }
-
-      if (mode === "idle-only" && (isRunningAgent(live) || isHumanTouchedAgent(live))) {
-        stale++;
-        retained.set(
-          id,
-          toOrphanSubagent(live, new Map(), live.workspaceId === snapshot.workspaceId ? snapshot.workspaceName : null),
-        );
-        continue;
-      }
-
-      try {
-        await ref.archive();
-        archived++;
-      } catch (error) {
-        retained.set(id, snapshot);
-        failed.push({ id, error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-
-    // Only mutate pendingPrompts if this prompt wasn't dismissed or superseded while in flight.
-    if (!dismissedPromptIds.has(promptId) && pendingPrompts.get(promptId) === prompt) {
-      if (retained.size === 0) {
-        pendingPrompts.delete(promptId);
-      } else {
-        const message =
-          failed.length > 0
-            ? `Could not archive ${failed.length} subagent${failed.length === 1 ? "" : "s"}: ${failed[0]!.error}`
-            : stale > 0
-              ? `${stale} subagent${stale === 1 ? " became" : "s became"} running or received a human reply and ${stale === 1 ? "was" : "were"} kept for review.`
-              : null;
-        pendingPrompts.set(promptId, {
-          ...prompt,
-          lastError: message,
-          subagents: [...retained.values()],
-        });
-      }
-      broadcast();
-    }
-
-    return { archived, skipped, stale, failed };
-  } finally {
-    inFlightPrompts.delete(promptId);
-  }
 }
 
 function sanitizePromptField(value: string, maxLen: number): string {

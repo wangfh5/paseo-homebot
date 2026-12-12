@@ -21,7 +21,6 @@ registerHooks({
 const { HOMEBOT_PARENT_KEY } = await import("../shared/rpc.ts");
 const { newMarker, seedHome } = await import("../server/home.ts");
 const {
-  archiveOrphans,
   buildCleanupPrompt,
   checkOrphanSubagents,
   clearOrphans,
@@ -319,58 +318,6 @@ test("silent no-op when no active subagents remain or when archived agent is sch
   sub.abort();
 });
 
-test("archiveOrphans supports subset archiving, skips already-archived, retains failures, and syncs across clients", async () => {
-  const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
-  const { paseo, agents, archivedCalls } = makeMockPaseo({
-    agents: [
-      { id: "bot-main", title: "Arthur · 12-12", status: "idle", cwd: "/tmp/bot", metadata: { homebot: hb } },
-      { id: "s1", title: "Idle worker", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-      { id: "s2", title: "Running worker", status: "running", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-    ],
-  });
-
-  const clientA = makeSubscriber();
-  const clientB = makeSubscriber();
-
-  const prompt = await checkOrphanSubagents(paseo, { id: "bot-main", title: "Arthur · 12-12", background: false }, hb);
-  assert.ok(prompt);
-  assert.equal(clientA.events.at(-1)!.prompts.length, 1);
-  assert.equal(clientB.events.at(-1)!.prompts.length, 1);
-
-  // Archive only idle subset (s1); s2 stays untouched and both clients clear the modal
-  const res = await archiveOrphans(paseo, prompt.id, ["s1"], "idle-only");
-  assert.deepEqual(res, { archived: 1, skipped: 0, stale: 0, failed: [] });
-  assert.deepEqual(archivedCalls, ["s1"]);
-  assert.ok(agents.get("s1")!.archivedAt);
-  assert.equal(agents.get("s2")!.archivedAt, undefined);
-  assert.equal(clientA.events.at(-1)!.prompts.length, 0);
-  assert.equal(clientB.events.at(-1)!.prompts.length, 0);
-
-  // Partial failure retains only the failed subagent in the prompt
-  const { paseo: paseo2 } = makeMockPaseo({
-    agents: [
-      { id: "bot-2", title: "Arthur 2", status: "idle", cwd: "/tmp/bot", metadata: { homebot: hb } },
-      { id: "ok-sub", title: "OK", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-2", botId: "b1" } } },
-      { id: "bad-sub", title: "Bad", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-2", botId: "b1" } } },
-    ],
-    failArchiveIds: new Set(["bad-sub"]),
-  });
-  const p2 = await checkOrphanSubagents(paseo2, { id: "bot-2", title: "Arthur 2", background: false }, hb);
-  assert.ok(p2);
-  const res2 = await archiveOrphans(paseo2, p2.id);
-  assert.equal(res2.archived, 1);
-  assert.equal(res2.failed.length, 1);
-  assert.equal(res2.failed[0]!.id, "bad-sub");
-  assert.deepEqual(
-    clientB.events.at(-1)!.prompts[0].subagents.map((s: any) => s.id),
-    ["bad-sub"],
-  );
-
-  clientA.abort();
-  clientB.abort();
-});
-
-
 test("restoreAndCleanupOrphans sends cleanup prompt to archived bot chat and clears across clients; failure keeps prompt", async () => {
   const hb = { botId: "b1", home: "/tmp/bot", role: "previous" as const };
   const { paseo, agents, sentMessages } = makeMockPaseo({
@@ -515,46 +462,6 @@ test("same-workspace subagents are ignored by recordBotChild and checkOrphanSuba
   );
 });
 
-test("B1: archiveOrphans idle-only skips targets that became running/human-replied, refreshes snapshot, and refuses on refresh failure", async () => {
-  const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
-  const { paseo, agents, archivedCalls } = makeMockPaseo({
-    agents: [
-      { id: "bot-main", title: "Arthur", status: "idle", cwd: "/tmp/bot", metadata: { homebot: hb } },
-      { id: "sub-idle", title: "Idle worker", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-      { id: "sub-turned-running", title: "Woke up", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-      { id: "sub-turned-human", title: "Human replied", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-      { id: "sub-refresh-fail", title: "Unreachable", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, lastUserMessageAt: null },
-    ],
-    failRefreshIds: new Set(["sub-refresh-fail"]),
-  });
-
-  const prompt = await checkOrphanSubagents(paseo, { id: "bot-main", title: "Arthur", background: false }, hb);
-  assert.ok(prompt);
-  assert.equal(prompt.subagents.length, 4);
-
-  // State changes AFTER the modal opened
-  agents.get("sub-turned-running")!.status = "running";
-  agents.get("sub-turned-human")!.lastUserMessageAt = "2026-12-13T00:10:00Z";
-
-  const res = await archiveOrphans(
-    paseo,
-    prompt.id,
-    ["sub-idle", "sub-turned-running", "sub-turned-human", "sub-refresh-fail"],
-    "idle-only",
-  );
-  assert.equal(res.archived, 1);
-  assert.equal(res.stale, 2);
-  assert.equal(res.failed.length, 1);
-  assert.equal(res.failed[0]!.id, "sub-refresh-fail");
-  assert.deepEqual(archivedCalls, ["sub-idle"]);
-
-  // Retained prompt has refreshed statuses for the stale items and still includes the refresh-failed item
-  const remaining = currentOrphanPrompts()[0]!;
-  assert.equal(remaining.subagents.length, 3);
-  assert.equal(remaining.subagents.find((s) => s.id === "sub-turned-running")!.running, true);
-  assert.equal(remaining.subagents.find((s) => s.id === "sub-turned-human")!.humanTouched, true);
-});
-
 test("I1: checkOrphanSubagents waits for in-flight recordBotChild, compensating check catches late create, and list failure preserves fallback", async () => {
   const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
   let releaseMeta!: () => void;
@@ -632,39 +539,40 @@ test("I1: checkOrphanSubagents waits for in-flight recordBotChild, compensating 
   );
 });
 
-test("I2: mutual exclusion prevents concurrent archive/restore/dismiss on the same promptId", async () => {
-  const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
-  let releaseRefresh!: () => void;
-  const refreshGate = new Promise<void>((resolve) => {
-    releaseRefresh = resolve;
+test("I2: mutual exclusion prevents concurrent restore/dismiss on the same promptId", async () => {
+  const hb = { botId: "b1", home: "/tmp/bot", role: "previous" as const };
+  let releaseSend!: () => void;
+  const sendGate = new Promise<void>((resolve) => {
+    releaseSend = resolve;
   });
 
-  const { paseo } = makeMockPaseo({
+  const { paseo, sentMessages } = makeMockPaseo({
     agents: [
-      { id: "bot-main", title: "Arthur", status: "idle", cwd: "/tmp/bot", metadata: { homebot: hb } },
-      { id: "sub-1", title: "Worker 1", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } } },
+      { id: "bot-prev", title: "Arthur", status: "idle", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: "2026-12-12T10:00:00Z" },
+      { id: "sub-1", title: "Worker 1", status: "idle", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-prev", botId: "b1" } } },
     ],
-    onRefresh: async (id) => {
-      if (id === "sub-1") await refreshGate;
+    onSend: async (id) => {
+      if (id === "bot-prev") await sendGate;
     },
   });
 
-  const prompt = await checkOrphanSubagents(paseo, { id: "bot-main", title: "Arthur", background: false }, hb);
+  const prompt = await checkOrphanSubagents(paseo, { id: "bot-prev", title: "Arthur", background: false }, hb);
   assert.ok(prompt);
 
-  const firstArchive = archiveOrphans(paseo, prompt.id);
-  await assert.rejects(() => archiveOrphans(paseo, prompt.id), /Action already in progress/);
+  // Restore starts background send() and holds inFlightPrompts until send() settles
+  const res = await restoreAndCleanupOrphans(paseo, prompt.id);
+  assert.equal(res.ok, true);
   await assert.rejects(() => restoreAndCleanupOrphans(paseo, prompt.id), /Action already in progress/);
   assert.throws(() => dismissOrphanPrompt(prompt.id), /Action already in progress/);
 
-  releaseRefresh();
-  const res = await firstArchive;
-  assert.equal(res.archived, 1);
+  releaseSend();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sentMessages.length, 1);
 });
 
 test("I4: strict ownership rejects reparented candidates, wrong botId, and protected bot agents", async () => {
   const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
-  const { paseo, archivedCalls } = makeMockPaseo({
+  const { paseo } = makeMockPaseo({
     agents: [
       { id: "bot-main", title: "Arthur", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb } },
       // Reparented: label points to a DIFFERENT parent even though old homebotParent matches bot-main
@@ -719,22 +627,6 @@ test("I4: strict ownership rejects reparented candidates, wrong botId, and prote
     prompt.subagents.map((s) => s.id),
     ["sub-valid"],
   );
-
-  // Even if sub-valid gets reparented before archiveOrphans runs, archiveOrphans refuses to archive it
-  const { paseo: paseo2, agents: agents2, archivedCalls: archived2 } = makeMockPaseo({
-    agents: [
-      { id: "bot-main", title: "Arthur", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb } },
-      { id: "sub-mutated", title: "Mutated", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-main", botId: "b1" } }, labels: {} },
-    ],
-  });
-  const p2 = await checkOrphanSubagents(paseo2, { id: "bot-main", title: "Arthur", background: false, workspaceId: "ws-bot" }, hb);
-  assert.ok(p2);
-  agents2.get("sub-mutated")!.labels = { "paseo.parent-agent-id": "new-parent" };
-  const res2 = await archiveOrphans(paseo2, p2.id);
-  assert.equal(res2.archived, 0);
-  assert.equal(res2.failed.length, 1);
-  assert.equal(archivedCalls.length, 0);
-  assert.equal(archived2.length, 0);
 });
 
 test("I5: restoring a manually archived main demotes its role to previous when workspace mainAgentId differs", async () => {

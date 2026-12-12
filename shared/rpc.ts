@@ -355,22 +355,6 @@ export const orphanPromptsSub = defineSubscription({
   }),
 });
 
-/** Archives all (or a chosen subset) of the leftover subagents in a pending cleanup prompt. */
-export const orphanArchiveRpc = defineRpc({
-  name: "bot.orphans.archive",
-  input: z.object({
-    promptId: z.string(),
-    agentIds: z.array(z.string()).optional(),
-    mode: z.enum(["idle-only", "all"]).default("all"),
-  }),
-  output: z.object({
-    archived: z.number(),
-    skipped: z.number(),
-    stale: z.number(),
-    failed: z.array(z.object({ id: z.string(), error: z.string() })),
-  }),
-});
-
 /** Restores the archived bot chat by sending it a cleanup prompt covering its leftover subagents and worktrees. */
 export const orphanRestoreRpc = defineRpc({
   name: "bot.orphans.restore",
