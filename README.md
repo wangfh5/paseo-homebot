@@ -72,6 +72,7 @@ flowchart LR
 | `server/home.ts` | `homebot.json` validation, path guards, template seeding with undo |
 | `server/templates.ts` | home templates (`CLAUDE.md`, `SOUL.md`, `.claude/settings.json`, `.gitignore`); `server/home.ts` adds the `AGENTS.md` and `.claude/skills` links |
 | `server/bots.ts` | create, adopt, `ensureMain`, new main (rotation and its live-worker guard), retire, per-bot lock, sidebar icons |
+| `server/schedules.ts` | the bot's Paseo schedules: follow the main harness or keep a custom one, through a client of the plugin's own daemon |
 | `server/hooks.ts` | create, open, create-after and archive hooks, all wrapped by `safe()`; the rules note |
 | `shared/rpc.ts` | RPC contracts and the `metadata.homebot` shape |
 | `shared/icon.ts` | the `icon.svg` generator (4 glyphs × 6 gradients), shared by the form preview and the seeding |
@@ -81,7 +82,7 @@ A bot home:
 
 ```
 <home>/
-  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?, restructure?, channels?}; older bots may also carry emoji
+  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?, restructure?, channels?, customSchedules?}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
   .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent and list_profiles
@@ -90,17 +91,27 @@ A bot home:
   .claude/skills -> ../.agents/skills   # the same skills for Claude Code; adopt moves an existing .claude/skills folder
   .homebot/tidy.json           # scheduler state (gitignored)
   .homebot/changes/            # recent change records and snapshots (gitignored)
+  .homebot/schedules.json      # per schedule, the harness Homebot last saw or wrote (gitignored)
   memory/tidy-log.md           # ongoing record of changes and restores
 ```
 
 ## Recurring work
 
-Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
+Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists the schedules and recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
 
 ```bash
 paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claude/<model> --mode auto \
   --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
+
+The **Schedules** section of the Bot panel lists these schedules (name, cadence, next run, active or paused, harness) and can pause, resume or run one now. Each one either **follows the main chat** or keeps a **Custom** harness:
+
+- **Follow main chat** (the default for a schedule set up like the main chat): Homebot writes the main chat's provider, model and thinking level into the stored Paseo schedule, with the provider's unattended mode (the one Paseo flags `isUnattended`: Claude's Bypass, Codex's and Antigravity's Full access; the main chat's mode for a provider that flags none). It does so when you save **Main chat harness**, at plugin start, every 10 minutes and whenever the panel loads the list, so Paseo's own schedule page always shows what will run.
+- **Custom**: the schedule keeps its own harness. Switching to Custom changes nothing by itself; the model picker and a Mode select open on what the schedule runs now, and **Save** writes the choice into the Paseo schedule as its schedule page would. Switching back to Follow writes the main chat's harness at once.
+- A followed schedule edited elsewhere (Paseo's schedule page, the CLI, a chat with Paseo's tools) no longer matches what Homebot last wrote; it turns Custom and is never overwritten.
+- A schedule Homebot sees for the first time follows only if it already runs as a followed one would (an unset model or thinking level counts as the default Paseo lists); otherwise it starts Custom. So turning this on changes no schedule.
+
+Custom schedule ids are kept in `homebot.json` as `customSchedules`; delete an id there to make that schedule follow again. Paseo's plugin SDK has no schedule calls, so the plugin opens one client connection to its own daemon (as its self-connection does) for listing, updating, pausing, resuming and running schedules; Paseo's CLI and MCP tools cannot set a schedule's thinking level, this connection can. Prompt, cadence and deletion stay in Paseo's schedule page or CLI; plugins cannot open that page, so a schedule's id is shown to find it there.
 
 Pass a mode that does not stop for approval: `--mode auto` for Claude (without it a run waits in Paseo at every permission prompt), `auto` or `full-access` for Codex; pi has no modes. A pi run has no MCP unless pi's MCP adapter is installed, so it cannot post to Slack with `slack_send`. A run with nothing to say replies `NO_REPLY`, but Paseo still shows its "Agent finished" notice, so keep cadences sparse. Retiring a bot does not delete its schedules. `/newmain save` likewise raises an "Agent finished" notice for the old main's save turn, next to "New main chat ready".
 
@@ -133,7 +144,7 @@ Create a new bot, then ask it: "Read `~/.hermes` (persona, memory, skills). Fold
 ```bash
 npm install
 npm run typecheck
-npm test                     # memory tidy-up: staging, validation, restore, scheduling
+npm test                     # memory tidy-up (staging, validation, restore, scheduling), schedules following the main chat
 node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5 (paseo CLI on PATH, Claude signed in; ~1 min)
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/   # client audit: no hits
 ```

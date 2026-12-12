@@ -44,6 +44,13 @@ export const modelsRpc = defineRpc({
   ),
 });
 
+/** A harness's permission modes, for the schedule editor; `unattended` marks the one Paseo flags for runs nobody watches. */
+export const modesRpc = defineRpc({
+  name: "providers.modes",
+  input: z.object({ provider: z.string() }),
+  output: z.array(z.object({ id: z.string(), label: z.string(), unattended: z.boolean() })),
+});
+
 /** The main chat's harness from homebot.json, and what Paseo resolves it to (or why it cannot). */
 export const botMainRpc = defineRpc({
   name: "bot.main",
@@ -67,7 +74,71 @@ export const botSetMainRpc = defineRpc({
     model: z.string().trim().min(1).nullable(),
     thinking: z.string().trim().min(1).nullable().optional(),
   }),
-  output: z.object({ resolved: z.string() }),
+  /** `followed`: schedules that now carry the new harness (absent when the schedule sync failed). */
+  output: z.object({ resolved: z.string(), followed: z.number().optional() }),
+});
+
+// --- the bot's Paseo schedules
+
+const harness = z.object({ provider: z.string(), model: z.string().nullable(), modeId: z.string().nullable(), thinkingOptionId: z.string().nullable() });
+export type ScheduleHarness = z.infer<typeof harness>;
+
+const scheduleRow = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  /** In words, e.g. "Daily at 08:00". */
+  cadence: z.string(),
+  status: z.enum(["active", "paused", "completed"]),
+  nextRunAt: z.string().nullable(),
+  lastRunAt: z.string().nullable(),
+  /** What runs, with defaults spelled out where the host lists them. */
+  harness,
+  /** Follows the main chat's harness; otherwise keeps its own. */
+  follow: z.boolean(),
+  /** Why a custom schedule is custom: differed when first seen, edited outside Homebot, or set in the panel. */
+  note: z.enum(["adopted", "edited", "owner"]).nullable(),
+  /** Not adopted yet, because the main harness cannot be resolved on this host. */
+  pending: z.boolean(),
+});
+export type ScheduleRow = z.infer<typeof scheduleRow>;
+const scheduleList = z.object({
+  rows: z.array(scheduleRow),
+  mainError: z.string().nullable(),
+  /** What a followed schedule runs: the main chat's provider, model and thinking with the provider's unattended mode. */
+  target: harness.nullable(),
+  /** False when the provider marks no unattended mode, so the target keeps the main chat's mode. */
+  targetUnattended: z.boolean(),
+});
+
+/** Paseo schedules whose new chats start in the bot home; syncs followed ones with the main harness first. */
+export const botSchedulesRpc = defineRpc({ name: "bot.schedules", input: botRef, output: scheduleList });
+
+/** Follow the main chat (writes its harness into the schedule now) or keep the schedule's own harness. */
+export const botScheduleFollowRpc = defineRpc({
+  name: "bot.schedule.follow",
+  input: z.object({ botId: z.string(), scheduleId: z.string(), follow: z.boolean() }),
+  output: scheduleList,
+});
+
+/** A custom harness, checked on the host and written into the Paseo schedule; the schedule stops following. */
+export const botScheduleHarnessRpc = defineRpc({
+  name: "bot.schedule.harness",
+  input: z.object({
+    botId: z.string(),
+    scheduleId: z.string(),
+    provider: z.string().trim().min(1),
+    model: z.string().trim().min(1).nullable(),
+    thinking: z.string().trim().min(1).nullable(),
+    /** null: the schedule's mode within the same provider, else Claude's Auto or the provider's default. */
+    modeId: z.string().trim().min(1).nullable(),
+  }),
+  output: scheduleList,
+});
+
+export const botScheduleActionRpc = defineRpc({
+  name: "bot.schedule.action",
+  input: z.object({ botId: z.string(), scheduleId: z.string(), action: z.enum(["pause", "resume", "run"]) }),
+  output: scheduleList,
 });
 
 /** Channel side-chat settings from homebot.json (`archiveAfterHours`: positive hours, or null when off). */
