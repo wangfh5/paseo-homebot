@@ -113,7 +113,7 @@ function Dot({ color }: { color: string }) {
  * Without `onPress` it is a plain View: on web a disabled Pressable is a disabled <button>, which swallows
  * clicks on a trailing button inside it (the New of "No main chat").
  */
-function LinkRow({ title, hint, lead, trailing, onPress, styles }: { title: string; hint?: string; lead?: ReactNode; trailing?: ReactNode; onPress?: () => void; styles: Styles }) {
+function LinkRow({ title, hint, lead, trailing, onPress, styles, error }: { error?: boolean; title: string; hint?: string; lead?: ReactNode; trailing?: ReactNode; onPress?: () => void; styles: Styles }) {
   const content = (
     <>
       {lead}
@@ -121,7 +121,7 @@ function LinkRow({ title, hint, lead, trailing, onPress, styles }: { title: stri
         <Text numberOfLines={1} style={styles.title}>
           {title}
         </Text>
-        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+        {hint ? <Text style={error ? styles.error : styles.hint}>{hint}</Text> : null}
       </View>
       {trailing ?? (onPress ? <Icon name="ChevronRight" size={16} color={styles.muted} /> : null)}
     </>
@@ -313,16 +313,19 @@ function Line({ icon, text, struck, styles }: { icon: string; text: string; stru
 }
 
 /** A row that shows or hides what sits under it. */
-function Disclosure({ label, open, onToggle, styles }: { label: string; open: boolean; onToggle: () => void; styles: Styles }) {
+function Disclosure({ label, open, onToggle, styles, compact, hint, error }: { error?: boolean; hint?: string; compact?: boolean; label: string; open: boolean; onToggle: () => void; styles: Styles }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.row}>
-      <Text style={[styles.title, { flex: 1 }]}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={compact ? [styles.trailing, { paddingVertical: 4 }] : styles.row}>
+      <View style={styles.rowBody}>
+        <Text style={compact ? styles.hint : styles.title}>{label}</Text>
+        {hint ? <Text style={error ? styles.error : styles.hint}>{hint}</Text> : null}
+      </View>
       <Icon name={open ? "ChevronUp" : "ChevronDown"} size={16} color={styles.muted} />
     </Pressable>
   );
 }
 
-/** Nightly memory tidy-up: its switch, Tidy now, compact last summary, and on-demand History with snapshot Restore. */
+/** Two independent memory tasks share one snapshot history. */
 function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const status = useRpc(tidyStatusRpc);
   const historyRpc = useRpc(tidyHistoryRpc);
@@ -331,6 +334,8 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   const [lastDiffOpen, setLastDiffOpen] = useState(false);
   const [openRowDiffs, setOpenRowDiffs] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [structureOpen, setStructureOpen] = useState(false);
   const query = useQuery({ queryKey: ["homebot.tidy", botId], queryFn: () => status({ botId }), refetchInterval: (q) => (q.state.data?.running ? 3_000 : 20_000) });
   const data = query.data;
@@ -356,12 +361,12 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
     data?.runningKind === "restructure"
       ? "Reviewing structure now…"
       : reviewRun
-        ? `Last review ${ago(reviewRun.at)}${reviewRun.by === "now" ? " (Review now)" : ""} · ${reviewRun.error ? `failed, ${reviewRun.error}` : reviewRun.changed ? "reorganized" : "structure fine, nothing changed"}`
+        ? `${ago(reviewRun.at)}${reviewRun.by === "now" ? " (Review now)" : ""} · ${reviewRun.error ? `failed, ${reviewRun.error}` : reviewRun.changed ? "reorganized" : "structure fine, nothing changed"}`
         : "Not run yet";
   const runText = data?.runningKind === "tidy-up"
     ? "Tidying now…"
     : run
-      ? `Last run ${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
+      ? `${ago(run.at)}${run.by === "now" ? " (Tidy now)" : ""} · ${run.error ? `failed, ${run.error}` : run.changed ? `${plural(run.chats, "chat")} read` : `nothing to change from ${plural(run.chats, "chat")}`}`
       : "Not run yet";
   const schedule = data?.on ? (data.every === "week" ? "Weekly" : "Nightly") : "Off";
   const lastDiffSummary = data?.last ? diffCountsText(data.last.counts) : "";
@@ -373,108 +378,118 @@ function MemoryTidy({ botId, styles }: { botId: string; styles: Styles }) {
   }, [lastDiffOpen, data?.last, historyQuery.data]);
   return (
     <SettingsSection
-      title="Memory tidy-up"
-      trailing={data ? <HeaderAction icon="Sparkles" label={data.runningKind === "tidy-up" ? "Tidying…" : "Tidy now"} disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} styles={styles} /> : null}
+      title="Memory"
+      trailing={data?.changeCount ? <HeaderAction icon="History" label={`History (${data.changeCount})`} onPress={() => setHistoryOpen(true)} styles={styles} /> : null}
     >
-      {data ? (
-        <SettingsCard>
-          <View style={styles.stack}>
-            <Text style={styles.hint}>{runText}</Text>
-            {data.turnedOff ? <Text style={styles.error}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
-            {data.last
-              ? summaryLines(data.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)
-              : null}
-          </View>
-          {lastDiffSummary ? (
-            <>
-              <Disclosure label={`MEMORY.md diff · ${lastDiffSummary}`} open={lastDiffOpen} onToggle={() => setLastDiffOpen(!lastDiffOpen)} styles={styles} />
-              {lastDiffOpen ? (
-                lastGroup ? (
-                  <MemoryDiffView group={lastGroup} styles={styles} />
-                ) : (
-                  <View style={styles.stack}>
-                    <Text style={styles.hint}>{historyQuery.isLoading ? "Loading diff…" : "Diff unavailable."}</Text>
-                  </View>
-                )
-              ) : null}
-            </>
-          ) : null}
-          {data.changeCount ? <LinkRow title="History" hint={plural(data.changeCount, "change")} styles={styles} onPress={() => setHistoryOpen(true)} /> : null}
-          {st ? (
-            <>
-              <Disclosure
-                label={`Structure review · ${st.on ? "Sundays" : "Off"}${st.signals.length ? ` · ${plural(st.signals.length, "signal")}` : ""}`}
-                open={structureOpen}
-                onToggle={() => setStructureOpen(!structureOpen)}
-                styles={styles}
-              />
-              {structureOpen ? (
-                <>
-                  <View style={styles.stack}>
-                    <Text style={styles.hint}>{reviewText}</Text>
-                    {st.last
-                      ? [
-                          ...(st.last.note ? [["Sparkles", st.last.note] as Change] : []),
-                          ...structureLines(st.last),
-                          ...st.last.files.map(fileChangeLine),
-                        ].map(([icon, text, struck], i) => <Line key={`s${i}`} icon={icon} text={text} struck={struck} styles={styles} />)
-                      : null}
-                    {st.signals.length ? <Text style={styles.sectionLabel}>{`Signals now (${st.signals.length})`}</Text> : null}
-                    {st.signals.map((sig, i) => {
-                      const [icon, text] = signalLine(sig);
-                      return <Line key={`g${i}`} icon={icon} text={text} styles={styles} />;
+      {data && st ? (
+        <View style={{ gap: 12 }}>
+          <SettingsCard>
+            <View style={styles.stack}>
+              <View style={styles.trailing}>
+                <Text style={[styles.title, { flex: 1, fontWeight: "500" }]}>Chat tidy-up</Text>
+                <HeaderAction icon="Sparkles" label={data.runningKind === "tidy-up" ? "Tidying…" : "Tidy now"} disabled={data.running || now.isPending} onPress={() => now.mutate({ botId })} styles={styles} />
+              </View>
+              <Text style={styles.hint}>Saves new facts and preferences from recent chats to memory.</Text>
+            </View>
+            {data.last ? (
+              <Disclosure label="Last run" hint={runText} error={!!run?.error} open={changesOpen} onToggle={() => setChangesOpen(!changesOpen)} styles={styles} />
+            ) : (
+              <LinkRow title="Last run" hint={runText} error={!!run?.error} styles={styles} />
+            )}
+            {data.turnedOff ? <Text style={[styles.error, styles.stack]}>Turned off after repeated failures: {data.turnedOff}</Text> : null}
+            {changesOpen && data.last ? (
+              <View style={styles.stack}>
+                {!run?.changed || data.runningKind === "tidy-up" ? <Text style={styles.hint}>Last changes · {ago(data.last.at)}</Text> : null}
+                {summaryLines(data.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)}
+                {lastDiffSummary ? (
+                  <>
+                    <Disclosure compact label={`MEMORY.md diff · ${lastDiffSummary}`} open={lastDiffOpen} onToggle={() => setLastDiffOpen(!lastDiffOpen)} styles={styles} />
+                    {lastDiffOpen ? (
+                      lastGroup ? (
+                        <MemoryDiffView group={lastGroup} styles={styles} />
+                      ) : (
+                        <View style={styles.stack}>
+                          <Text style={styles.hint}>{historyQuery.isLoading ? "Loading diff…" : "Diff unavailable."}</Text>
+                        </View>
+                      )
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+            ) : null}
+            <Disclosure label={`Schedule · ${schedule}`} open={settingsOpen} onToggle={() => setSettingsOpen(!settingsOpen)} styles={styles} />
+            {settingsOpen ? (
+              <>
+                <SettingsSwitch
+                  label="Tidy memory automatically"
+                  hint={data.on ? "From 3 AM, when there are new chats" : undefined}
+                  value={data.on}
+                  disabled={set.isPending}
+                  onValueChange={(on) => set.mutate({ botId, on })}
+                />
+                {data.on ? (
+                  <View style={styles.segments}>
+                    {(["night", "week"] as const).map((every, i) => {
+                      const selected = data.every === every;
+                      return (
+                        <Pressable
+                          key={every}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          disabled={set.isPending || selected}
+                          onPress={() => set.mutate({ botId, every })}
+                          style={{ flex: 1, alignItems: "center", paddingVertical: 6, backgroundColor: selected ? styles.selected : "transparent", borderLeftWidth: i ? 1 : 0, borderLeftColor: styles.colors.border }}
+                        >
+                          <Text style={[styles.hint, selected && { color: styles.title.color, fontWeight: "500" }]}>{every === "week" ? "Once a week" : "Every night"}</Text>
+                        </Pressable>
+                      );
                     })}
                   </View>
-                  <SettingsSwitch
-                    label="Review structure weekly"
-                    hint={st.on ? "Sundays from 5 AM: splits mixed files, merges tiny ones, fixes pointers (at most 3 changes)" : undefined}
-                    value={st.on}
-                    disabled={set.isPending}
-                    onValueChange={(on) => set.mutate({ botId, restructure: on })}
-                  />
-                  <SettingsAction
-                    label="Review now"
-                    hint="Reorganizes topic files without changing what they say"
-                    actionLabel={data.runningKind === "restructure" ? "Reviewing…" : "Review"}
-                    disabled={data.running || review.isPending}
-                    onPress={() => review.mutate({ botId })}
-                  />
-                </>
-              ) : null}
-            </>
-          ) : null}
-          <Disclosure label={`Auto tidy-up · ${schedule}`} open={settingsOpen} onToggle={() => setSettingsOpen(!settingsOpen)} styles={styles} />
-          {settingsOpen ? (
-            <>
-              <SettingsSwitch
-                label="Tidy memory automatically"
-                hint={data.on ? "From 3 AM, when there are new chats" : undefined}
-                value={data.on}
-                disabled={set.isPending}
-                onValueChange={(on) => set.mutate({ botId, on })}
-              />
-              {data.on ? (
-                <View style={styles.segments}>
-                  {(["night", "week"] as const).map((every, i) => {
-                    const selected = data.every === every;
-                    return (
-                      <Pressable
-                        key={every}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        disabled={set.isPending || selected}
-                        onPress={() => set.mutate({ botId, every })}
-                        style={{ flex: 1, alignItems: "center", paddingVertical: 6, backgroundColor: selected ? styles.selected : "transparent", borderLeftWidth: i ? 1 : 0, borderLeftColor: styles.colors.border }}
-                      >
-                        <Text style={[styles.hint, selected && { color: styles.title.color, fontWeight: "500" }]}>{every === "week" ? "Once a week" : "Every night"}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              ) : null}
-            </>
-          ) : null}
-        </SettingsCard>
+                ) : null}
+              </>
+            ) : null}
+          </SettingsCard>
+          <SettingsCard>
+            <View style={styles.stack}>
+              <View style={styles.trailing}>
+                <Text style={[styles.title, { flex: 1, fontWeight: "500" }]}>Structure review</Text>
+                <HeaderAction icon="Folders" label={data.runningKind === "restructure" ? "Reviewing…" : "Review now"} disabled={data.running || review.isPending} onPress={() => review.mutate({ botId })} styles={styles} />
+              </View>
+              <Text style={styles.hint}>Reorganizes existing memory by splitting or merging topic files and fixing links. Keeps the facts intact.</Text>
+            </View>
+            {st.last ? (
+              <Disclosure label="Last review" hint={reviewText} error={!!reviewRun?.error} open={structureOpen} onToggle={() => setStructureOpen(!structureOpen)} styles={styles} />
+            ) : (
+              <LinkRow title="Last review" hint={reviewText} error={!!reviewRun?.error} styles={styles} />
+            )}
+            {structureOpen && st.last ? (
+              <View style={styles.stack}>
+                {!reviewRun?.changed || data.runningKind === "restructure" ? <Text style={styles.hint}>Last changes · {ago(st.last.at)}</Text> : null}
+                {summaryLines(st.last).map(([icon, text, struck], i) => <Line key={i} icon={icon} text={text} struck={struck} styles={styles} />)}
+              </View>
+            ) : null}
+            {st.signals.length ? (
+              <>
+                <Disclosure label={plural(st.signals.length, "suggestion")} hint="Detected automatically" open={suggestionsOpen} onToggle={() => setSuggestionsOpen(!suggestionsOpen)} styles={styles} />
+                {suggestionsOpen ? (
+                  <View style={styles.stack}>
+                    {st.signals.map((sig, i) => {
+                      const [icon, text] = signalLine(sig);
+                      return <Line key={i} icon={icon} text={text} styles={styles} />;
+                    })}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+            <SettingsSwitch
+              label="Weekly review"
+              hint="Sundays from 5 AM · Up to 3 changes"
+              value={st.on}
+              disabled={set.isPending}
+              onValueChange={(on) => set.mutate({ botId, restructure: on })}
+            />
+          </SettingsCard>
+        </View>
       ) : null}
       {error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(error.message ?? error)}</Text> : null}
       <Modal
