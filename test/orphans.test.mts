@@ -1033,3 +1033,56 @@ test("R3-M3: queued checkOrphanSubagents aborts if clearOrphans() runs before th
   assert.equal(listCalls, 1);
   assert.equal(currentOrphanPrompts().length, 0);
 });
+
+test("R4-I1: main restore aborts if parent is re-archived while findBot() is in flight", async () => {
+  const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
+  const t1 = "2026-12-13T03:00:00Z";
+  const t2 = "2026-12-13T03:05:00Z";
+  const { paseo, agents, sentMessages } = makeMockPaseo({
+    agents: [
+      { id: "bot-m3", title: "Arthur", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: t1 },
+      { id: "sub-3", title: "Worker", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-m3", botId: "b1" } } },
+    ],
+    workspaces: [
+      { id: "ws-bot", name: "arthur", title: "Arthur", metadata: { homebot: { botId: "b1", home: "/tmp/bot", mainAgentId: null } } },
+    ],
+  });
+
+  // Intercept workspaces.list (called by findBot inside withLock): delay while parent is re-archived T1 -> T2
+  let releaseFindBot!: () => void;
+  const findBotGate = new Promise<void>((resolve) => {
+    releaseFindBot = resolve;
+  });
+  let markFindBotEntered!: () => void;
+  const findBotEntered = new Promise<void>((resolve) => {
+    markFindBotEntered = resolve;
+  });
+  const origListWorkspaces = paseo.workspaces.list;
+  let wsListCalls = 0;
+  paseo.workspaces.list = async (...args: unknown[]) => {
+    wsListCalls++;
+    // Call 1 is from checkOrphanSubagents; call 2 is from findBot inside restoreAndCleanupOrphans
+    if (wsListCalls === 2) {
+      markFindBotEntered();
+      await findBotGate;
+    }
+    return origListWorkspaces(...args);
+  };
+
+  const p1 = await checkOrphanSubagents(paseo, { id: "bot-m3", title: "Arthur", background: false, workspaceId: "ws-bot" }, hb, t1);
+  assert.ok(p1);
+  const sub = makeSubscriber();
+  const res = await restoreAndCleanupOrphans(paseo, p1.id);
+
+  await findBotEntered;
+  // While findBot() is in flight, another client unarchives and re-archives bot-m3 at T2
+  agents.get("bot-m3")!.archivedAt = t2;
+  releaseFindBot();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(sentMessages.length, 0);
+  assert.equal(agents.get("bot-m3")!.archivedAt, t2);
+  assert.equal((agents.get("bot-m3")!.metadata.homebot as any).role, "main");
+  assert.equal(sub.events.at(-1)!.failedRestoreId, res.restoreId);
+  sub.abort();
+});

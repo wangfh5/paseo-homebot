@@ -611,6 +611,8 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
       let parentStillMatches = true;
       if (prompt.archivedAgentRole === "main") {
         await withLock(prompt.botId, async () => {
+          const bot = await findBot(paseo, prompt.botId);
+          if (gen !== stateGeneration) return;
           const latestParent = await paseo.agents.ref(prompt.archivedAgentId).refresh();
           if (gen !== stateGeneration) return;
           if (!latestParent) throw new Error("Archived bot chat no longer exists");
@@ -618,12 +620,17 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
             parentStillMatches = false;
             return;
           }
-          const bot = await findBot(paseo, prompt.botId);
-          if (gen !== stateGeneration) return;
           if (bot.meta.mainAgentId !== prompt.archivedAgentId) {
             await paseo.agents.ref(prompt.archivedAgentId).setMetadata({
               homebot: { botId: prompt.botId, home: bot.meta.home, role: "previous" },
             });
+            if (gen !== stateGeneration) return;
+            const afterDemote = await paseo.agents.ref(prompt.archivedAgentId).refresh();
+            if (gen !== stateGeneration) return;
+            if (!afterDemote) throw new Error("Archived bot chat no longer exists");
+            if (!matchesArchiveEvent(afterDemote.agent.archivedAt, expectedArchivedAt)) {
+              parentStillMatches = false;
+            }
           }
         });
       } else {
