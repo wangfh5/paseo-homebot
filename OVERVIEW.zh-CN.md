@@ -29,14 +29,16 @@ harness 直接从 home 文件夹读取 bot 的灵魂和技能：`AGENTS.md` 链�
 - 侧边栏的 **Bots** 汇集所有已连接主机上的 bot。点击 bot 会回到上次使用的标签页。点击 **+** 可新建文件夹或接管已有文件夹。
 - 新建 bot（"+" 或 Command Center）需要填名字、选图标（机器人、猫、猫头鹰或幽灵，配六种渐变色之一；不选颜色就按 bot id 挑一个）、主对话的模型（一个仿 Paseo 的选择器：搜索框，左边 harness，右边它们的模型，旧模型折叠；列出本机已就绪的所有 provider；默认是 Claude 的默认模型）和思考强度，以及上级文件夹，然后在 `~/Bots/<name>` 下创建 home 和对应的工作区。之后可以替换 `icon.svg`，或者让 bot 自己画一个。表单的"Existing folder"页（或 Command Center 的"Adopt folder as bot…"）可以把已有文件夹变成 bot，或者让从另一台主机拷过来的 bot home 重新活过来。"New bot…"不接受已有文件的文件夹；那种情况请用认领。
 - 在 bot 工作区里：Command Center 的"New main chat"，或在任意 bot 对话里输入 `/newmain`。旧主对话直接归档，不额外跑一轮（夜间整理仍会读它）；`/newmain save` 会先让它把值得长期保留的内容存进记忆；`/newmain force` 即使有 worker 在跑也照换。Paseo 0.19.1 不能按工作区隐藏 Command Center 项，所以它在别处也会出现，并回答"Not a bot workspace"。
-- 右侧 Explorer 的 **Bot** 面板列出对话、最近的定时任务和记忆管理入口。**Main chat harness** 的选择从下一个主对话生效。安装可选的 [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) 后，可以打开 Slack 设置。渠道对话默认闲置 3 天后归档，可在 **Auto-archive channel chats** 调整或关闭。手动创建的次对话不受影响。
+- 右侧 Explorer 的 **Bot** 面板列出对话、定时任务、最近的定时运行和记忆管理入口。**Main chat harness** 的选择从下一个主对话生效，对跟随它的定时任务则立即生效。安装可选的 [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) 后，可以打开 Slack 设置。渠道对话默认闲置 3 天后归档，可在 **Auto-archive channel chats** 调整或关闭。手动创建的次对话不受影响。
 - 定期任务：用 bot home 作为工作目录创建一个 Paseo 定时任务，用上面任意一种 harness 都行。每次运行都是一个知道 bot 灵魂和记忆的新对话，结束后归档；没什么要报告的运行回复 `NO_REPLY`。
+- Bot 面板的 **Schedules** 一节列出这些定时任务：频率、下次运行、启用或暂停、harness，并可暂停、恢复或立即运行一次。每个定时任务要么 **跟随主对话（Follow main chat）**，要么 **自定义（Custom）**。跟随时，Homebot 把主对话的 provider、模型和思考强度写进 Paseo 定时任务，模式用该 provider 的无人值守模式（Claude 的 Bypass，Codex 和 Antigravity 的 Full access；provider 没有标记无人值守模式时用主对话的模式），所以 Paseo 自己的定时任务页面显示的就是实际会运行的配置。自定义则保留自己的 harness，在面板里用同一个模型选择器加模式选项修改。跟随中的定时任务若在别处被改过，会转为自定义，不会被覆盖。第一次见到的定时任务只有已经一致时才跟随，所以安装或更新插件不会改动任何定时任务。
 
 ## 设置与限制
 
-- 需要 Paseo 0.19.1 或更高版本，并在主机上配置所选 provider。对话及记忆整理使用你选择的模型服务，处理的内容可能包括指令、技能、记忆文件和近期对话。`.homebot/tidy.json` 保存调度状态，`.homebot/changes/` 保存变更和快照。
+- 需要 Paseo 0.19.1 或更高版本，并在主机上配置所选 provider。对话及记忆整理使用你选择的模型服务，处理的内容可能包括指令、技能、记忆文件和近期对话。`.homebot/tidy.json` 保存调度状态，`.homebot/changes/` 保存变更和快照，`.homebot/schedules.json` 记录每个定时任务 Homebot 上次看到或写入的 harness；`homebot.json` 的 `customSchedules` 列出保留自己 harness 的定时任务。
 - 一个 bot home 只放在一台主机上。它不能放在 Claude Code 的 scratchpad 文件夹下，那里 Claude Code 会忽略 `CLAUDE.md`。
 - 新主对话使用 home 里 `homebot.json` 的 `main.provider`（默认 `claude`；`codex`、`pi`、`antigravity` 也可以）、`main.model`（默认是 Paseo 标为该 provider 默认的模型）、`main.modeId`（Claude 默认 `auto`，其他用 provider 的默认值；没有模式的 provider 会忽略它）和 `main.thinkingOptionId`（思考强度；默认是模型自己的；没有档位的模型会忽略它）。这些 id 必须是 Paseo 列出来的；否则 `/newmain` 会失败并保留当前主对话。worker 和 Slack 对话沿用主对话的 provider、模型、模式和思考强度；夜间整理沿用它的 provider、模型和思考强度。
 - 模板在任何修改 `SOUL.md` 前都会询问，并放行 Paseo 的 `create_agent` 和 `list_profiles` 工具；但 Claude Code 只有在文件夹被信任后（用 Claude Code 打开一次）才认这些放行规则，在那之前每个新 worker 都要你批准。不要让 bot 自己批准它的 worker 的权限请求；Paseo 会把这些请求转给 bot 对话。
 - Paseo 会为每次定时任务运行显示自己的"Agent finished"通知，即使是安静的 `NO_REPLY`，所以定时频率宜疏不宜密。
 - 退役 bot 会归档它的工作区和对话；文件夹和 bot 的定时任务都不受影响。
+- 插件 SDK 没有定时任务接口，所以 Homebot 会单独连接自己所在的 daemon 来读写定时任务。保存主对话 harness 时、插件启动时、每 10 分钟以及面板加载列表时，它会同步跟随中的定时任务。提示词、频率和删除仍在 Paseo 的定时任务页面里操作，插件无法打开那个页面，面板会显示每个定时任务的 id。
