@@ -92,6 +92,7 @@ export function OrphanCleanupModal({
   // Correlates background restore completion events so only the initiating client opens the restored tab.
   const pendingRestoreIds = useRef(new Set<string>());
   const receivedRestores = useRef(new Map<string, { agentId: string; botId: string }>());
+  const settledRestoreIds = useRef(new Set<string>());
 
   const restore = useRpc(orphanRestoreRpc);
   const dismiss = useRpc(orphanDismissRpc);
@@ -99,8 +100,17 @@ export function OrphanCleanupModal({
   const sub = useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => {
     setPrompts(event.prompts);
     if (event.failedRestoreId) {
-      pendingRestoreIds.current.delete(event.failedRestoreId);
-      receivedRestores.current.delete(event.failedRestoreId);
+      const id = event.failedRestoreId;
+      const wasPending = pendingRestoreIds.current.delete(id);
+      receivedRestores.current.delete(id);
+      if (!wasPending) {
+        settledRestoreIds.current.add(id);
+        while (settledRestoreIds.current.size > MAX_PENDING_RESTORES) {
+          const oldest = settledRestoreIds.current.values().next().value;
+          if (!oldest) break;
+          settledRestoreIds.current.delete(oldest);
+        }
+      }
     }
     if (event.restored) {
       const { restoreId, agentId, botId } = event.restored;
@@ -146,6 +156,7 @@ export function OrphanCleanupModal({
   const handleRestore = () =>
     void runAction("restore", async () => {
       const res = await restore({ promptId: prompt.id });
+      if (settledRestoreIds.current.delete(res.restoreId)) return;
       const already = receivedRestores.current.get(res.restoreId);
       if (already) {
         receivedRestores.current.delete(res.restoreId);

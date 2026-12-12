@@ -39,9 +39,9 @@ const pendingRecordsByParent = new Map<string, Set<Promise<unknown>>>();
 const checkingByParent = new Map<string, Promise<OrphanCleanupPrompt | null>>();
 /** Lifecycle state per archive event (`${archivedAgentId}:${archivedAt}`), bounded to MAX_ARCHIVE_EVENTS. */
 const archiveEvents = new Map<string, ArchiveEventState>();
-/** Pending prompts keyed by promptId, plus their associated archive eventKey. */
+/** Pending prompts keyed by promptId, plus their associated archive event metadata. */
 const pendingPrompts = new Map<string, OrphanCleanupPrompt>();
-const promptEventKeys = new Map<string, string>();
+const promptEvents = new Map<string, { eventKey: string; archivedAt: string }>();
 /** Prompts currently executing a restore or dismiss action (mutual exclusion across clients). */
 const inFlightPrompts = new Set<string>();
 const subscribers = new Set<Subscriber>();
@@ -80,7 +80,7 @@ function setArchiveEvent(key: string, state: ArchiveEventState) {
 }
 
 function deletePendingPrompt(promptId: string): boolean {
-  promptEventKeys.delete(promptId);
+  promptEvents.delete(promptId);
   return pendingPrompts.delete(promptId);
 }
 
@@ -114,7 +114,7 @@ export function forgetChild(childAgentId: string) {
   }
 }
 
-function enqueuePrompt(prompt: OrphanCleanupPrompt, eventKey: string) {
+function enqueuePrompt(prompt: OrphanCleanupPrompt, eventKey: string, archivedAt: string) {
   for (const [id, existing] of pendingPrompts) {
     if (existing.archivedAgentId === prompt.archivedAgentId) {
       deletePendingPrompt(id);
@@ -126,7 +126,7 @@ function enqueuePrompt(prompt: OrphanCleanupPrompt, eventKey: string) {
     deletePendingPrompt(oldest);
   }
   pendingPrompts.set(prompt.id, prompt);
-  promptEventKeys.set(prompt.id, eventKey);
+  promptEvents.set(prompt.id, { eventKey, archivedAt });
 }
 
 function isScheduledAgent(
@@ -353,10 +353,11 @@ export function checkOrphanSubagents(
   hb: BotWorkspaceMeta & Partial<BotAgentMeta>,
   archivedAt = "",
 ): Promise<OrphanCleanupPrompt | null> {
+  const gen = stateGeneration;
   const prev = checkingByParent.get(agent.id) ?? Promise.resolve(null);
   const run = prev
     .catch(() => null)
-    .then(() => checkOrphanSubagentsInner(paseo, agent, hb, archivedAt));
+    .then(() => checkOrphanSubagentsInner(paseo, agent, hb, archivedAt, gen));
   checkingByParent.set(agent.id, run);
   void run
     .finally(() => {
@@ -374,8 +375,9 @@ async function checkOrphanSubagentsInner(
   },
   hb: BotWorkspaceMeta & Partial<BotAgentMeta>,
   archivedAt: string,
+  gen: number,
 ): Promise<OrphanCleanupPrompt | null> {
-  const gen = stateGeneration;
+  if (gen !== stateGeneration) return null;
   if (agent.background || isScheduledAgent(agent.labels, hb)) return null;
 
   const eventKey = eventKeyOf(agent.id, archivedAt);
@@ -438,7 +440,7 @@ async function checkOrphanSubagentsInner(
   const archivedAgentTitle = agent.title?.trim() || `${botName} chat`;
 
   // If this archive event already has a pending prompt, merge newly matched subagents (preferring fresher snapshots).
-  const existing = [...pendingPrompts.values()].find((p) => promptEventKeys.get(p.id) === eventKey);
+  const existing = [...pendingPrompts.values()].find((p) => promptEvents.get(p.id)?.eventKey === eventKey);
   if (existing) {
     const mergedById = new Map<string, OrphanSubagent>();
     for (const prevSub of existing.subagents) mergedById.set(prevSub.id, prevSub);
@@ -464,7 +466,7 @@ async function checkOrphanSubagentsInner(
     subagents: freshSubagents,
   };
   setArchiveEvent(eventKey, "pending");
-  enqueuePrompt(prompt, eventKey);
+  enqueuePrompt(prompt, eventKey, archivedAt);
   broadcast();
 
   if (subscribers.size === 0 && notifications) {
@@ -535,13 +537,25 @@ export function buildCleanupPrompt(prompt: OrphanCleanupPrompt): string {
  * `withLock(botId)`, and emits `restored` carrying `restoreId` once `send()` resolves so only the
  * initiating client opens the tab.
  */
+function matchesArchiveEvent(
+  parentArchivedAt: string | null | undefined,
+  expectedArchivedAt: string,
+): boolean {
+  if (!parentArchivedAt) return false;
+  return !expectedArchivedAt || parentArchivedAt === expectedArchivedAt;
+}
+
 export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string) {
   if (inFlightPrompts.has(promptId)) throw new Error("Action already in progress");
   const prompt = pendingPrompts.get(promptId);
   if (!prompt) throw new Error("Cleanup prompt is no longer pending");
 
   const gen = stateGeneration;
-  const eventKey = promptEventKeys.get(promptId) ?? eventKeyOf(prompt.archivedAgentId, "");
+  const meta = promptEvents.get(promptId) ?? {
+    eventKey: eventKeyOf(prompt.archivedAgentId, ""),
+    archivedAt: "",
+  };
+  const { eventKey, archivedAt: expectedArchivedAt } = meta;
   const restoreId = randomUUID();
 
   inFlightPrompts.add(promptId);
@@ -549,23 +563,28 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
   deletePendingPrompt(promptId);
   broadcast();
 
+  const completeSilently = () => {
+    setArchiveEvent(eventKey, "completed");
+    childrenByParent.delete(prompt.archivedAgentId);
+    broadcast({ failedRestoreId: restoreId });
+  };
+
   void (async () => {
     try {
-      // 1. Re-validate the archived parent chat live: if already unarchived, complete silently without sending.
+      // 1. Re-validate the archived parent chat live: if already unarchived or re-archived with a new timestamp, complete silently.
       const parentRes = await paseo.agents.ref(prompt.archivedAgentId).refresh();
       if (gen !== stateGeneration) return;
       if (!parentRes) throw new Error("Archived bot chat no longer exists");
-      if (!parentRes.agent.archivedAt) {
-        setArchiveEvent(eventKey, "completed");
-        childrenByParent.delete(prompt.archivedAgentId);
-        broadcast();
+      if (!matchesArchiveEvent(parentRes.agent.archivedAt, expectedArchivedAt)) {
+        completeSilently();
         return;
       }
 
       // 2. Re-validate all candidate subagents live and refresh their snapshots before sending.
+      // Do NOT swallow refresh() errors: transient RPC failures must re-queue the prompt with lastError.
       const freshCandidates: OrphanSubagent[] = [];
       for (const snapshot of prompt.subagents) {
-        const res = await paseo.agents.ref(snapshot.id).refresh().catch(() => null);
+        const res = await paseo.agents.ref(snapshot.id).refresh();
         if (gen !== stateGeneration) return;
         if (!res) continue;
         if (!isStillValidCandidate(res.agent, prompt.archivedAgentId, parentRes.agent.workspaceId, prompt.botId)) {
@@ -582,16 +601,23 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
       if (gen !== stateGeneration) return;
 
       if (freshCandidates.length === 0) {
-        setArchiveEvent(eventKey, "completed");
-        childrenByParent.delete(prompt.archivedAgentId);
-        broadcast();
+        completeSilently();
         return;
       }
 
-      // 3. If restoring an archived `main`, demote it to `previous` if no longer the workspace's mainAgentId.
-      // Do NOT swallow findBot() errors: failing safely re-queues the prompt rather than creating two Mains.
+      // 3. Re-verify parent archivedAt right before demotion & send().
+      // For `main`, do this inside `withLock(botId)` so we never demote a chat that was already restored/re-archived,
+      // and never swallow findBot() errors.
+      let parentStillMatches = true;
       if (prompt.archivedAgentRole === "main") {
         await withLock(prompt.botId, async () => {
+          const latestParent = await paseo.agents.ref(prompt.archivedAgentId).refresh();
+          if (gen !== stateGeneration) return;
+          if (!latestParent) throw new Error("Archived bot chat no longer exists");
+          if (!matchesArchiveEvent(latestParent.agent.archivedAt, expectedArchivedAt)) {
+            parentStillMatches = false;
+            return;
+          }
           const bot = await findBot(paseo, prompt.botId);
           if (gen !== stateGeneration) return;
           if (bot.meta.mainAgentId !== prompt.archivedAgentId) {
@@ -600,8 +626,20 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
             });
           }
         });
+      } else {
+        const latestParent = await paseo.agents.ref(prompt.archivedAgentId).refresh();
+        if (gen !== stateGeneration) return;
+        if (!latestParent) throw new Error("Archived bot chat no longer exists");
+        if (!matchesArchiveEvent(latestParent.agent.archivedAt, expectedArchivedAt)) {
+          parentStillMatches = false;
+        }
       }
       if (gen !== stateGeneration) return;
+
+      if (!parentStillMatches) {
+        completeSilently();
+        return;
+      }
 
       const text = buildCleanupPrompt({ ...prompt, subagents: freshCandidates });
       await paseo.agents.ref(prompt.archivedAgentId).send(text);
@@ -617,7 +655,7 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
       const hasNewer = [...pendingPrompts.values()].some((p) => p.archivedAgentId === prompt.archivedAgentId);
       if (archiveEvents.get(eventKey) === "restoring" && !hasNewer) {
         setArchiveEvent(eventKey, "pending");
-        enqueuePrompt({ ...prompt, lastError: `Could not restore chat: ${message}` }, eventKey);
+        enqueuePrompt({ ...prompt, lastError: `Could not restore chat: ${message}` }, eventKey, expectedArchivedAt);
       }
       broadcast({ failedRestoreId: restoreId });
     } finally {
@@ -634,8 +672,8 @@ export async function restoreAndCleanupOrphans(paseo: PaseoApi, promptId: string
 export function dismissOrphanPrompt(promptId: string) {
   if (inFlightPrompts.has(promptId)) throw new Error("Action already in progress");
   const prompt = pendingPrompts.get(promptId);
-  const eventKey = promptEventKeys.get(promptId);
-  if (eventKey) setArchiveEvent(eventKey, "dismissed");
+  const meta = promptEvents.get(promptId);
+  if (meta) setArchiveEvent(meta.eventKey, "dismissed");
   if (prompt) childrenByParent.delete(prompt.archivedAgentId);
   if (deletePendingPrompt(promptId)) broadcast();
   return { ok: true as const };
@@ -646,7 +684,7 @@ export function clearOrphans() {
   stateGeneration++;
   subscribers.clear();
   pendingPrompts.clear();
-  promptEventKeys.clear();
+  promptEvents.clear();
   archiveEvents.clear();
   childrenByParent.clear();
   pendingRecordsByParent.clear();

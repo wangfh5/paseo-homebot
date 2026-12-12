@@ -728,7 +728,7 @@ test("R2-I1: eventKey (archivedAgentId:archivedAt) blocks duplicate prompts whil
   const archivedAt1 = "2026-12-13T01:00:00Z";
   const archivedAt2 = "2026-12-13T02:00:00Z";
 
-  const { paseo } = makeMockPaseo({
+  const { paseo, agents } = makeMockPaseo({
     agents: [
       { id: "bot-s", title: "Side", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: archivedAt1 },
       { id: "sub-1", title: "Worker 1", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-s", botId: "b1" } } },
@@ -747,6 +747,7 @@ test("R2-I1: eventKey (archivedAgentId:archivedAt) blocks duplicate prompts whil
   assert.equal(currentOrphanPrompts().length, 0);
 
   // 2. A NEW archive event (archivedAt2) IS allowed; while restoring, another scan for archivedAt2 returns null
+  agents.get("bot-s")!.archivedAt = archivedAt2;
   const p2 = await checkOrphanSubagents(paseo, { id: "bot-s", title: "Side", background: false, workspaceId: "ws-bot" }, hb, archivedAt2);
   assert.ok(p2);
   await restoreAndCleanupOrphans(paseo, p2.id);
@@ -909,5 +910,126 @@ test("R2-M6: clearOrphans generation guard prevents in-flight background restore
   await new Promise((r) => setTimeout(r, 10));
 
   // State remains completely clean after clearOrphans()
+  assert.equal(currentOrphanPrompts().length, 0);
+});
+
+test("R3-I1: candidate refresh() RPC error re-queues prompt with lastError instead of completing silently", async () => {
+  const hb = { botId: "b1", home: "/tmp/bot", role: "side" as const };
+  const archivedAt = "2026-12-13T02:00:00Z";
+  const { paseo, sentMessages } = makeMockPaseo({
+    agents: [
+      { id: "bot-err", title: "Side", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt },
+      { id: "sub-err", title: "Flaky child", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-err", botId: "b1" } } },
+    ],
+    failRefreshIds: new Set(["sub-err"]),
+  });
+
+  const sub = makeSubscriber();
+  const prompt = await checkOrphanSubagents(paseo, { id: "bot-err", title: "Side", background: false, workspaceId: "ws-bot" }, hb, archivedAt);
+  assert.ok(prompt);
+
+  const res = await restoreAndCleanupOrphans(paseo, prompt.id);
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(sentMessages.length, 0);
+  assert.equal(currentOrphanPrompts().length, 1);
+  assert.match(currentOrphanPrompts()[0]!.lastError ?? "", /refresh failed/);
+  assert.equal(sub.events.at(-1)!.failedRestoreId, res.restoreId);
+  sub.abort();
+});
+
+test("R3-I2: parent re-archived with new archivedAt or unarchived mid-validation aborts without demotion or send()", async () => {
+  const hb = { botId: "b1", home: "/tmp/bot", role: "main" as const };
+  const t1 = "2026-12-13T02:00:00Z";
+  const t2 = "2026-12-13T02:05:00Z";
+
+  // Case A: parent was re-archived with T2 before restore started -> aborts without demotion or send()
+  const { paseo: paseoA, agents: agentsA, sentMessages: sentA } = makeMockPaseo({
+    agents: [
+      { id: "bot-m1", title: "Arthur", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: t1 },
+      { id: "sub-1", title: "Worker", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-m1", botId: "b1" } } },
+    ],
+    workspaces: [
+      { id: "ws-bot", name: "arthur", title: "Arthur", metadata: { homebot: { botId: "b1", home: "/tmp/bot", mainAgentId: null } } },
+    ],
+  });
+  const subA = makeSubscriber();
+  const pA = await checkOrphanSubagents(paseoA, { id: "bot-m1", title: "Arthur", background: false, workspaceId: "ws-bot" }, hb, t1);
+  assert.ok(pA);
+  agentsA.get("bot-m1")!.archivedAt = t2;
+  const resA = await restoreAndCleanupOrphans(paseoA, pA.id);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(sentA.length, 0);
+  assert.equal((agentsA.get("bot-m1")!.metadata.homebot as any).role, "main");
+  assert.equal(currentOrphanPrompts().length, 0);
+  assert.equal(subA.events.at(-1)!.failedRestoreId, resA.restoreId);
+  subA.abort();
+
+  // Case B: parent is unarchived mid-validation (during candidate refresh) -> aborts right before demotion & send()
+  clearOrphans();
+  const { paseo: paseoB, agents: agentsB, sentMessages: sentB } = makeMockPaseo({
+    agents: [
+      { id: "bot-m2", title: "Arthur", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: t1 },
+      { id: "sub-2", title: "Worker", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-m2", botId: "b1" } } },
+    ],
+    workspaces: [
+      { id: "ws-bot", name: "arthur", title: "Arthur", metadata: { homebot: { botId: "b1", home: "/tmp/bot", mainAgentId: null } } },
+    ],
+    onRefresh: (id) => {
+      // Simulate user manually unarchiving bot-m2 right while sub-2 is being refreshed
+      if (id === "sub-2") agentsB.get("bot-m2")!.archivedAt = null;
+    },
+  });
+  const subB = makeSubscriber();
+  const pB = await checkOrphanSubagents(paseoB, { id: "bot-m2", title: "Arthur", background: false, workspaceId: "ws-bot" }, hb, t1);
+  assert.ok(pB);
+  const resB = await restoreAndCleanupOrphans(paseoB, pB.id);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(sentB.length, 0);
+  assert.equal((agentsB.get("bot-m2")!.metadata.homebot as any).role, "main");
+  assert.equal(currentOrphanPrompts().length, 0);
+  assert.equal(subB.events.at(-1)!.failedRestoreId, resB.restoreId);
+  subB.abort();
+});
+
+test("R3-M3: queued checkOrphanSubagents aborts if clearOrphans() runs before the queued task starts", async () => {
+  const hb = { botId: "b1", home: "/tmp/bot", role: "side" as const };
+  let markFirstEntered!: () => void;
+  const firstEntered = new Promise<void>((resolve) => {
+    markFirstEntered = resolve;
+  });
+  let releaseFirstList!: () => void;
+  const firstListGate = new Promise<void>((resolve) => {
+    releaseFirstList = resolve;
+  });
+  let listCalls = 0;
+
+  const { paseo } = makeMockPaseo({
+    agents: [
+      { id: "bot-q", title: "Side", status: "idle", workspaceId: "ws-bot", cwd: "/tmp/bot", metadata: { homebot: hb }, archivedAt: "2026-12-13T02:00:00Z" },
+      { id: "sub-q", title: "Worker", status: "idle", workspaceId: "ws-proj", cwd: "/tmp/p", metadata: { [HOMEBOT_PARENT_KEY]: { parentAgentId: "bot-q", botId: "b1" } } },
+    ],
+    onList: async () => {
+      listCalls++;
+      if (listCalls === 1) {
+        markFirstEntered();
+        await firstListGate;
+      }
+    },
+  });
+
+  // First check blocks in listActiveAgents; second check queues behind it on checkingByParent
+  const first = checkOrphanSubagents(paseo, { id: "bot-q", title: "Side", background: false, workspaceId: "ws-bot" }, hb, "2026-12-13T02:00:00Z");
+  await firstEntered;
+  const second = checkOrphanSubagents(paseo, { id: "bot-q", title: "Side", background: false, workspaceId: "ws-bot" }, hb, "2026-12-13T02:00:01Z");
+
+  // Plugin unloads while first is in flight and BEFORE second starts
+  clearOrphans();
+  releaseFirstList();
+
+  const [r1, r2] = await Promise.all([first, second]);
+  assert.equal(r1, null);
+  assert.equal(r2, null);
+  assert.equal(listCalls, 1);
   assert.equal(currentOrphanPrompts().length, 0);
 });
