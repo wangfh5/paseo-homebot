@@ -7,6 +7,7 @@ import {
   ensureMain,
   findBot,
   listProviderModels,
+  listProviderModes,
   listProviders,
   newMain,
   retireBot,
@@ -24,6 +25,7 @@ import {
   setOrphanNotifications,
   watchOrphanPrompts,
 } from "./server/orphans";
+import { botSchedules, reconcile, scheduleAction, setScheduleFollow, setScheduleHarness, startScheduleSync } from "./server/schedules";
 import { setTidy, startTidyTimer, tidyHistory, tidyNow, tidyRestructure, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
@@ -33,10 +35,15 @@ import {
   botNewMainRpc,
   botOpenMainRpc,
   botRetireRpc,
+  botScheduleActionRpc,
+  botScheduleFollowRpc,
+  botScheduleHarnessRpc,
+  botSchedulesRpc,
   botSetChannelsRpc,
   botSetMainRpc,
   botSyncRpc,
   modelsRpc,
+  modesRpc,
   orphanDismissRpc,
   orphanPromptsSub,
   orphanRestoreRpc,
@@ -74,8 +81,23 @@ export default function contribute(server: PluginServerContext) {
   server.handle(botRetireRpc, async ({ botId }, { paseo }) => retireBot(paseo, botId));
   server.handle(providersRpc, async (_input, { paseo }) => listProviders(paseo));
   server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
+  server.handle(modesRpc, async ({ provider }, { paseo }) => listProviderModes(paseo, provider));
   server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
-  server.handle(botSetMainRpc, async ({ botId, provider, model, thinking }, { paseo }) => setBotMain(paseo, botId, provider, model, thinking ?? null));
+  server.handle(botSetMainRpc, async ({ botId, provider, model, thinking }, { paseo }) => {
+    const saved = await setBotMain(paseo, botId, provider, model, thinking ?? null);
+    // Followed schedules take the new harness now; a failure here does not undo the saved main.
+    try {
+      const { rows } = await reconcile(paseo, (await findBot(paseo, botId)).meta.home);
+      return { ...saved, followed: rows.filter((r) => r.follow).length };
+    } catch (error) {
+      console.error("[homebot] schedule sync after main change failed:", String(error));
+      return saved;
+    }
+  });
+  server.handle(botSchedulesRpc, async ({ botId }, { paseo }) => (capture(paseo), botSchedules(paseo, botId)));
+  server.handle(botScheduleFollowRpc, async ({ botId, scheduleId, follow }, { paseo }) => setScheduleFollow(paseo, botId, scheduleId, follow));
+  server.handle(botScheduleHarnessRpc, async ({ botId, scheduleId, ...harness }, { paseo }) => setScheduleHarness(paseo, botId, scheduleId, harness));
+  server.handle(botScheduleActionRpc, async ({ botId, scheduleId, action }, { paseo }) => scheduleAction(paseo, botId, scheduleId, action));
   server.handle(botChannelsRpc, async ({ botId }, { paseo }) => botChannels(paseo, botId));
   server.handle(botSetChannelsRpc, async ({ botId, archiveAfterHours }, { paseo }) => setBotChannels(paseo, botId, archiveAfterHours));
 
@@ -94,11 +116,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(orphanDismissRpc, ({ promptId }) => dismissOrphanPrompt(promptId));
 
   const stopTidy = startTidyTimer();
+  const stopSchedules = startScheduleSync();
   selfConnectSoon(() => true);
 
   registerHooks(server);
   return () => {
     stopTidy();
+    stopSchedules();
     clearOrphans();
     closeSelfConnection();
   };

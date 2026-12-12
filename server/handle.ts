@@ -46,17 +46,21 @@ export function closeSelfConnection() {
   self = null;
 }
 
-async function selfConnect() {
+// The daemon's own client package, resolved at run time: a non-literal name keeps the bundler out.
+const CLIENT_PKG = "@getpaseo/client";
+
+/**
+ * A connected client of this daemon (the daemon's own `DaemonClient`), for what the plugin SDK does not offer:
+ * the plugin's self-connection, and schedules (see schedules.ts). `name` tags the client id.
+ */
+export async function connectDaemon(name: string) {
   const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
   const listen = (JSON.parse(readFileSync(join(home, "paseo.pid"), "utf8")) as { listen?: string | null }).listen;
   if (!listen || !/^[\w.[\]:-]+:\d+$/.test(listen)) throw new Error(`no TCP listen address (${listen})`);
-  // The daemon's own client package, resolved at run time: a non-literal name keeps the bundler out.
-  const pkg = "@getpaseo/client";
-  const { DaemonClient } = require(`${pkg}/internal/daemon-client`);
-  const { createPaseoApi } = require(pkg);
+  const { DaemonClient } = require(`${CLIENT_PKG}/internal/daemon-client`);
   const client = new DaemonClient({
     url: `ws://${listen}/ws`,
-    clientId: `homebot-${Date.now()}`,
+    clientId: `homebot-${name}-${Date.now()}`,
     clientType: "cli",
     reconnect: { enabled: true },
     // Accepted by a password-protected daemon from the same machine.
@@ -69,6 +73,12 @@ async function selfConnect() {
     },
   });
   await client.connect();
+  return { client, listen };
+}
+
+async function selfConnect() {
+  const { client, listen } = await connectDaemon("self");
+  const { createPaseoApi } = require(CLIENT_PKG);
   if (captured) return void client.close();
   self = { api: createPaseoApi(client) as PaseoApi, close: () => client.close() };
   console.log(`[homebot] self-connected to ${listen}`);

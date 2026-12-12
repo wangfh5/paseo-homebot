@@ -20,6 +20,8 @@ export interface HomebotJson {
   restructure?: { on: boolean; since?: number };
   /** Channel side-chat settings; `archiveAfterHours` unset means 72 (3 days), `null` means off. */
   channels?: { archiveAfterHours?: number | null };
+  /** Ids of this bot's Paseo schedules that keep their own harness; every other schedule in the home follows `main`. */
+  customSchedules?: string[];
 }
 
 export const DEFAULT_CHANNEL_ARCHIVE_HOURS = 72;

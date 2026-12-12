@@ -120,12 +120,19 @@ const resolvedMains = new Map<string, { key: string; config: MainConfig }>();
  * `thinkingOptionId` must be one of the model's thinking options, and is dropped for a model without any.
  */
 export async function mainConfig(paseo: PaseoApi, marker: HomebotJson): Promise<MainConfig> {
-  const id = mainProvider(marker);
-  const want = marker.main.model;
+  const config = await checkHarness(paseo, marker.main);
+  resolvedMains.set(marker.id, { key: JSON.stringify(marker.main), config });
+  return config;
+}
+
+/** `mainConfig`'s check for any `main`-shaped harness (a schedule's too), without remembering it as the bot's main. */
+export async function checkHarness(paseo: PaseoApi, main: HomebotJson["main"]): Promise<MainConfig> {
+  const id = main.provider || "claude";
+  const want = main.model;
   const { models } = await paseo.providers.listModels(id);
   const pick = want ? models?.find((m) => m.id === want) : (models?.find((m) => m.isDefault) ?? models?.[0]);
   if (!pick) throw new Error(want ? `main.model ${JSON.stringify(want)} is not a ${id} model on this host` : `No ${id} model available on this host`);
-  let modeId = marker.main.modeId ?? (id === "claude" ? "auto" : undefined);
+  let modeId = main.modeId ?? (id === "claude" ? "auto" : undefined);
   if (modeId) {
     const { modes } = await paseo.providers.listModes(id);
     if (!modes?.length) modeId = undefined;
@@ -133,15 +140,13 @@ export async function mainConfig(paseo: PaseoApi, marker: HomebotJson): Promise<
       throw new Error(`main.modeId ${JSON.stringify(modeId)} is not a ${id} mode on this host (${modes.map((m) => m.id).join(", ")})`);
     }
   }
-  let thinkingOptionId = marker.main.thinkingOptionId;
+  let thinkingOptionId = main.thinkingOptionId;
   const levels = pick.thinkingOptions ?? [];
   if (thinkingOptionId && !levels.length) thinkingOptionId = undefined;
   else if (thinkingOptionId && !levels.some((t) => t.id === thinkingOptionId)) {
     throw new Error(`main.thinkingOptionId ${JSON.stringify(thinkingOptionId)} is not a thinking option of ${id}/${pick.id} (${levels.map((t) => t.id).join(", ")})`);
   }
-  const config = { provider: `${id}/${pick.id}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) };
-  resolvedMains.set(marker.id, { key: JSON.stringify(marker.main), config });
-  return config;
+  return { provider: `${id}/${pick.id}`, ...(modeId ? { modeId } : {}), ...(thinkingOptionId ? { thinkingOptionId } : {}) };
 }
 
 /** The last `mainConfig` for this marker, if `main` has not changed since; for hooks, which must not wait on Paseo. */
@@ -322,6 +327,12 @@ export async function listProviderModels(paseo: PaseoApi, provider: string) {
   }));
 }
 
+/** A provider's modes; `unattended` is Paseo's `isUnattended` flag (listed from Paseo 0.21 on, so false on older hosts). */
+export async function listProviderModes(paseo: PaseoApi, provider: string) {
+  const { modes } = await paseo.providers.listModes(provider);
+  return (modes ?? []).map((m) => ({ id: m.id, label: m.label ?? m.id, unattended: (m as { isUnattended?: boolean }).isUnattended === true }));
+}
+
 export async function botMain(paseo: PaseoApi, botId: string) {
   const marker = mustMarker((await findBot(paseo, botId)).meta.home);
   const base = { provider: mainProvider(marker), model: marker.main.model ?? null, thinking: marker.main.thinkingOptionId ?? null };
@@ -340,7 +351,8 @@ export async function setBotMain(paseo: PaseoApi, botId: string, provider: strin
   const keep = mainProvider(marker) === provider ? marker.main.modeId : undefined;
   const next = { ...marker, main: mainFor(provider, model, keep, thinking) };
   const { provider: resolved } = await mainConfig(paseo, next);
-  writeMarker(meta.home, next);
+  // Read again: a schedule sync may have written homebot.json while Paseo was checking.
+  writeMarker(meta.home, { ...(readMarker(meta.home) ?? marker), main: next.main });
   return { resolved };
 }
 
