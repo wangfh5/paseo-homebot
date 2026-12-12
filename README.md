@@ -1,46 +1,16 @@
 # paseo-homebot
 
-Personal bots for [Paseo](https://paseo.sh) that you can see inside: **a bot is a folder, opened as a Paseo workspace.** Its soul, skills and memory sit in the file tree on the right, next to its chats.
+**A personal bot is a [Paseo](https://paseo.sh) workspace with a memory.** Homebot keeps the design deliberately small. Paseo runs the agents, chats, workers and schedules. Your harness reads the bot’s instructions and skills. Homebot ties them to one folder and adds shared Markdown memory that survives a change of model or a fresh chat.
+
+[Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
 ![A bot is an ordinary Paseo workspace: its soul, skills and memory in Files, beside the main chat](assets/bot-files.png)
 
-## Why Homebot
+## What stays native
 
-- **The bot is a folder you can see.** Open a bot and you are in an ordinary Paseo workspace: `SOUL.md`, `.agents/skills/` and `memory/` are right there in Files. Read them, edit them, diff them, put them under git, copy the folder to another host. No hidden database, no opaque agent state.
-- **The bot is a Paseo agent.** Chats, history, schedules, workers, notifications and permissions are Paseo's own, not reimplemented. Homebot's prompt only nudges the bot to orchestrate: hand long work to Paseo workers (picked from your agent profiles) and stay free to talk.
-- **Memory in a format you already know.** An index plus topic files, the layout Orca's bots and Claude Code's auto memory share: one dated fact per line in `MEMORY.md`, details in `memory/<topic>.md`. Kept short by a nightly tidy-up ported from Orca, with a diff you can review and undo. Bring your bots along: an Orca bot migrates in a few commands, and a Hermes bot can simply ask its new self to move its persona, memory and skills in.
-- **Any harness.** The main chat runs on Claude Code, Codex, pi or Antigravity; switch it from the panel.
-- **Channels are optional.** A bot is fully usable inside Paseo. Add Slack with the separate [homebot-channels](https://github.com/wangfh5/paseo-homebot-channels) plugin when you want to reach it from your phone.
-- **Looks like Paseo, because it is.** The Bots section, status badges, Bot panel and model picker are drawn with Paseo's own components and patterns; nothing feels bolted on.
+Open a side chat, approve a tool call, or schedule a morning briefing with the same controls you use in any Paseo workspace. Paseo handles history, notifications and permissions. Homebot adds a Bots sidebar and a Bot panel so you can find those chats and choose the main chat’s harness.
 
-![Bot panel: chats, scheduled runs, and last night's memory tidy-up with history and undo](assets/bot-workspace.png)
-
-```mermaid
-flowchart LR
-  subgraph Home["Bot home: a folder you own"]
-    direction TB
-    S["SOUL.md / AGENTS.md"]
-    K[".agents/skills/"]
-    M["memory/MEMORY.md"]
-    J["homebot.json"]
-  end
-  H{{"Claude Code · Codex · pi · Antigravity"}}
-  subgraph Paseo["Paseo (native)"]
-    direction TB
-    W["Bot workspace"] --> Main["Main chat"]
-    W --> Side["Side chats"]
-    W --> Wk["Workers (agent profiles)"]
-    W --> Sch["Scheduled runs"]
-  end
-  Home -- "read at every chat" --> H --> Paseo
-  P["homebot: tags and rules note, new main chat, nightly memory tidy-up, sidebar and Bot panel"] -. "fills gaps" .-> Paseo
-  P -. "tidies" .-> M
-  C["homebot-channels (optional): Slack"] -. "adds Slack chats" .-> W
-```
-
-[OVERVIEW.md](OVERVIEW.md) describes what it does in detail; the design as built is in [docs/DESIGN.md](docs/DESIGN.md).
-
-![Main chat harness picker](assets/harness.png)
+Try `/newmain` after switching from Claude Code to Codex, pi or Antigravity. The new chat starts with the same `SOUL.md`, skills and memory index. The previous conversation stays in Paseo History. For Slack, install the optional [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) plugin.
 
 ## Install
 
@@ -54,7 +24,50 @@ paseo plugin ls                                                    # homebot: ru
 
 Paseo compiles the TypeScript itself: no build step and no runtime npm dependencies. Then press "+" next to Bots in the sidebar.
 
+<details>
+<summary>Choose a model for the main chat</summary>
+
+![Main chat harness picker](assets/harness.png)
+
+</details>
+
+## What Homebot adds to memory
+
+Open `memory/MEMORY.md` in Files to see what carries across chats. Each dated line records a fact or points to a topic file you can edit. Orca bots and Claude Code auto memory use the same index-and-topics layout.
+
+- **Chat tidy-up** reads recent conversations and saves durable facts and preferences. Expand **Last run** to see the summary and index diff.
+- **Structure review** looks at existing notes on Sundays. It can split mixed topics, merge small files and repair links. Suggestions come from a local scan and are visible even before the first review.
+- **Memory → History** shows changes from both tasks. Restore returns the memory files to a previous snapshot and can overwrite newer edits. The log keeps the restore entry.
+
+<p align="center">
+  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, scheduled runs and both memory tasks" width="390" align="middle"></a>
+  <a href="assets/memory.png"><img src="assets/memory.png" alt="Last run expanded to show a new preference and a changed meeting time in MEMORY.md" width="390" align="middle"></a>
+</p>
+
 ## Layout
+
+```mermaid
+flowchart LR
+  subgraph Home["Bot home: a folder you own"]
+    direction TB
+    S["SOUL.md / AGENTS.md"]
+    K[".agents/skills/"]
+    M["memory/MEMORY.md + topic files"]
+    J["homebot.json"]
+  end
+  H{{"Claude Code · Codex · pi · Antigravity"}}
+  subgraph Paseo["Paseo (native)"]
+    direction TB
+    W["Bot workspace"] --> Main["Main chat"]
+    W --> Side["Side chats"]
+    W --> Wk["Workers (agent profiles)"]
+    W --> Sch["Scheduled runs"]
+  end
+  Home -- "read at every chat" --> H --> Paseo
+  P["Homebot"] -. "organizes chats" .-> W
+  P -. "tidies and reviews" .-> M
+  C["homebot-channels (optional): Slack"] -. "adds Slack chats" .-> W
+```
 
 | Path | What |
 | --- | --- |
@@ -71,14 +84,16 @@ A bot home:
 
 ```
 <home>/
-  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?:{on, since?}}; older bots may also carry emoji
+  homebot.json                 # {homebot:1, id:"b_<uuid>", name, main:{provider?, model?, modeId?, thinkingOptionId?}, tidyUp?, restructure?, channels?}; older bots may also carry emoji
   CLAUDE.md  SOUL.md  memory/MEMORY.md  .gitignore  icon.svg   # icon.svg: the bot's icon, replace freely
   AGENTS.md -> SOUL.md         # the soul for Codex, pi, Antigravity
   .claude/settings.json        # ask before editing SOUL.md or AGENTS.md; allow mcp__paseo__create_agent and list_profiles
   .claude/settings.local.json  # host-local autoMemoryDirectory
   .agents/skills/              # skills, read by Codex, pi, Antigravity
   .claude/skills -> ../.agents/skills   # the same skills for Claude Code; adopt moves an existing .claude/skills folder
-  .homebot/tidy.json           # memory tidy-up state and history (gitignored)
+  .homebot/tidy.json           # scheduler state (gitignored)
+  .homebot/changes/            # recent change records and snapshots (gitignored)
+  memory/tidy-log.md           # ongoing record of changes and restores
 ```
 
 ## Recurring work
@@ -106,7 +121,7 @@ mkdir -p .agents && mv skills .agents/skills    # adopt links .claude/skills to 
 ```
 
 1. In Paseo, the Bots "+" > Existing folder (or Command Center > "Adopt folder as bot…") > `~/Bots/<slug>`. To choose the harness or model, set `main.provider` (default `claude`) and `main.model` in the new `homebot.json` to ids Paseo lists, then `/newmain`; an unlisted id makes `/newmain` fail with a notification and keeps the current main.
-2. Ask the bot: "Reshape memory/MEMORY.md into Claude Code's auto-memory index format: one line per entry linking a topic file in memory/, details in topic files with frontmatter. Keep every fact."
+2. Ask the bot: "Reshape memory/MEMORY.md into the index-and-topics format shared by Orca and Claude Code: one line per entry linking a topic file in memory/, details in topic files with frontmatter. Keep every fact."
 3. Recreate Orca's scheduled jobs by hand with `paseo schedule create --cwd ~/Bots/<slug> …` as above.
 4. To let the bot start workers without asking each time, run `claude` once in the home and accept the trust dialog; Claude Code ignores the template's `permissions.allow` in an untrusted folder.
 
@@ -121,7 +136,7 @@ Create a new bot, then ask it: "Read `~/.hermes` (persona, memory, skills). Fold
 ```bash
 npm install
 npm run typecheck
-npm test                     # memory tidy-up: draft checks, apply, undo, schedule
+npm test                     # memory tidy-up: staging, validation, restore, scheduling
 node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5 (paseo CLI on PATH, Claude signed in; ~1 min)
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/   # client audit: no hits
 ```

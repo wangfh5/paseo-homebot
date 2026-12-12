@@ -1,10 +1,11 @@
 {
   "id": "homebot",
   "name": "Homebot",
-  "description": "Personal bots you can see inside: each bot is a folder opened as a Paseo workspace, with its soul, skills and memory in the file tree. Native Paseo agents, schedules and workers; index-plus-topic-files memory, as in Orca and Claude Code, tidied nightly; runs on Claude Code, Codex, pi or Antigravity.",
+  "description": "A personal bot is a Paseo workspace with a memory. Use native chats, workers and schedules with shared Markdown notes you can inspect, edit and restore. Homebot tidies recent chats and reviews the structure of your notes on separate schedules.",
   "media": [
     "assets/bot-files.png",
     "assets/bot-workspace.png",
+    "assets/memory.png",
     "assets/harness.png",
     "assets/new-bot.png"
   ],
@@ -15,7 +16,7 @@
   "translations": {
     "zh-CN": {
       "name": "Homebot",
-      "description": "看得见内部的个人 bot：每个 bot 就是一个文件夹，作为 Paseo 工作区打开，灵魂、技能和记忆都在文件树里。原生 Paseo agent、定时任务和 worker；「索引 + 主题文件」式记忆（与 Orca、Claude Code 相同），每晚自动整理；可跑在 Claude Code、Codex、pi 或 Antigravity 上。"
+      "description": "一个 bot，就是一个带记忆的 Paseo 工作区。沿用原生对话、worker 和定时任务，跨模型共享可查看、编辑和恢复的 Markdown 记忆。日常整理从对话中提取新信息，每周审查梳理已有笔记的结构。"
     }
   }
 }
