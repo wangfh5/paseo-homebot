@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { ICON_COLORS, ICON_GLYPHS } from "./icon";
 
@@ -288,5 +288,84 @@ export const tidyUndoRpc = defineRpc({
 export const tidySetRpc = defineRpc({
   name: "bot.tidy.set",
   input: z.object({ botId: z.string(), on: z.boolean().optional(), every: every.optional(), restructure: z.boolean().optional() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+// --- post-archive orphan subagent cleanup
+
+/**
+ * Durable lineage key stored on child agents spawned by a bot chat. Survives Paseo's cross-workspace
+ * detach (which strips `paseo.parent-agent-id` when the parent is archived) and daemon restarts.
+ */
+export const HOMEBOT_PARENT_KEY = "homebotParent";
+
+export interface BotParentMeta {
+  parentAgentId: string;
+  botId: string;
+}
+
+export function botParentMetaOf(metadata: unknown): BotParentMeta | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const raw = (metadata as Record<string, unknown>)[HOMEBOT_PARENT_KEY];
+  if (!raw || typeof raw !== "object") return null;
+  const { parentAgentId, botId } = raw as Record<string, unknown>;
+  if (typeof parentAgentId !== "string" || typeof botId !== "string") return null;
+  return { parentAgentId, botId };
+}
+
+const orphanSubagent = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: z.enum(["initializing", "idle", "running", "error", "closed"]),
+  workspaceId: z.string().nullable(),
+  workspaceName: z.string().nullable(),
+  cwd: z.string(),
+  humanTouched: z.boolean(),
+  running: z.boolean(),
+});
+export type OrphanSubagent = z.infer<typeof orphanSubagent>;
+
+const orphanCleanupPrompt = z.object({
+  id: z.string(),
+  archivedAgentId: z.string(),
+  archivedAgentTitle: z.string(),
+  archivedAgentRole: z.enum(["main", "previous", "side", "scheduled", "worker"]),
+  botId: z.string(),
+  botName: z.string(),
+  createdAt: z.number(),
+  lastError: z.string().nullable().optional(),
+  subagents: z.array(orphanSubagent),
+});
+export type OrphanCleanupPrompt = z.infer<typeof orphanCleanupPrompt>;
+
+const orphanRestoredEvent = z.object({
+  restoreId: z.string(),
+  agentId: z.string(),
+  botId: z.string(),
+});
+export type OrphanRestoredEvent = z.infer<typeof orphanRestoredEvent>;
+
+/** Streams the host's pending post-archive orphan-subagent cleanup prompts; keeps all clients in sync. */
+export const orphanPromptsSub = defineSubscription({
+  name: "bot.orphans.watch",
+  input: z.object({}),
+  event: z.object({
+    prompts: z.array(orphanCleanupPrompt),
+    restored: orphanRestoredEvent.optional(),
+    failedRestoreId: z.string().optional(),
+  }),
+});
+
+/** Restores the archived bot chat by sending it a cleanup prompt covering its leftover subagents and worktrees. */
+export const orphanRestoreRpc = defineRpc({
+  name: "bot.orphans.restore",
+  input: z.object({ promptId: z.string() }),
+  output: z.object({ ok: z.literal(true), agentId: z.string(), restoreId: z.string() }),
+});
+
+/** Dismisses a pending cleanup prompt across all connected clients without touching the subagents. */
+export const orphanDismissRpc = defineRpc({
+  name: "bot.orphans.dismiss",
+  input: z.object({ promptId: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });

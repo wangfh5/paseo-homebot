@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type BotRole, botMetaOf } from "../shared/rpc";
 import { type MainConfig, clearMainIfArchived, knownMainConfig, syncBots } from "./bots";
 import { capture } from "./handle";
+import { checkOrphanSubagents, forgetChild, recordBotChild } from "./orphans";
 import { TIDY_KEY } from "./tidy";
 import { type HomebotJson, MARKER, botLabel, canonical, mainProvider, readRegular, readMarker } from "./home";
 
@@ -147,14 +148,24 @@ export function registerHooks(server: PluginServerContext) {
   );
 
   // A main archived by hand: clear the pointers so the next ensureMain recreates the main.
+  // Any interactive bot chat archived: check for still-unarchived subagents left behind (e.g. detached cross-workspace).
   server.addHook(
     "agent.archive.after",
-    safe("agent.archive.after", async ({ agent }, { paseo }) => {
+    safe("agent.archive.after", async ({ agent, archivedAt }, { paseo }) => {
+      forgetChild(agent.id);
+      if (agent.metadata?.[TIDY_KEY]) return;
       const hb = botMetaOf(agent.metadata);
-      if (!hb || hb.role !== "main" || !agent.workspaceId) return;
-      void clearMainIfArchived(paseo, hb.botId, agent.workspaceId, agent.id).catch((error) =>
-        console.error("[homebot] clear main failed:", String(error)),
-      );
+      if (!hb) return;
+      if (hb.role === "main" && agent.workspaceId) {
+        void clearMainIfArchived(paseo, hb.botId, agent.workspaceId, agent.id).catch((error) =>
+          console.error("[homebot] clear main failed:", String(error)),
+        );
+      }
+      if (hb.role !== "scheduled") {
+        void checkOrphanSubagents(paseo, agent, hb, archivedAt).catch((error) =>
+          console.error("[homebot] orphan subagent check failed:", String(error)),
+        );
+      }
     }),
   );
 
@@ -169,14 +180,20 @@ export function registerHooks(server: PluginServerContext) {
   );
 
   // A schedule run or a worker in the home: retag it, so it gets its own rules and the Bot panel can list runs.
+  // Any subagent spawned by a bot chat (including cross-workspace): record durable lineage so archive cleanup survives detach.
   server.addHook(
     "agent.create.after",
     safe("agent.create.after", async ({ agent }, { paseo }) => {
       const hb = botMetaOf(agent.metadata);
-      if (!hb || hb.role !== "side") return;
-      const ref = paseo.agents.ref(agent.id);
-      const role = runRole((await ref.refresh())?.agent.labels);
-      if (role) await ref.setMetadata({ homebot: { botId: hb.botId, home: hb.home, role } });
+      let labelParentId: string | null = null;
+      if (hb && hb.role === "side") {
+        const ref = paseo.agents.ref(agent.id);
+        const labels = (await ref.refresh())?.agent.labels;
+        labelParentId = labels?.["paseo.parent-agent-id"] ?? null;
+        const role = runRole(labels);
+        if (role) await ref.setMetadata({ homebot: { botId: hb.botId, home: hb.home, role } });
+      }
+      await recordBotChild(paseo, agent, labelParentId);
     }),
   );
 }

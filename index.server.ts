@@ -17,6 +17,13 @@ import {
 } from "./server/bots";
 import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
+import {
+  clearOrphans,
+  dismissOrphanPrompt,
+  restoreAndCleanupOrphans,
+  setOrphanNotifications,
+  watchOrphanPrompts,
+} from "./server/orphans";
 import { setTidy, startTidyTimer, tidyHistory, tidyNow, tidyRestructure, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
@@ -30,6 +37,9 @@ import {
   botSetMainRpc,
   botSyncRpc,
   modelsRpc,
+  orphanDismissRpc,
+  orphanPromptsSub,
+  orphanRestoreRpc,
   providersRpc,
   tidyHistoryRpc,
   tidyNowRpc,
@@ -42,6 +52,7 @@ import { homebotPrefs } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
   setNotifications(server.notifications);
+  setOrphanNotifications(server.notifications);
   // Read only by the app (the Bot panel's confirm step); registered so the host stores it.
   server.registerSettings(homebotPrefs);
 
@@ -76,12 +87,19 @@ export default function contribute(server: PluginServerContext) {
   server.handle(tidyRestructureRpc, async ({ botId }, { paseo }) => tidyRestructure(paseo, botId, await homeOf(paseo, botId)));
   server.handle(tidyUndoRpc, async ({ botId, rowId }, { paseo }) => tidyUndo(paseo, botId, await homeOf(paseo, botId), rowId));
   server.handle(tidySetRpc, async ({ botId, ...patch }, { paseo }) => setTidy(botId, await homeOf(paseo, botId), patch));
+
+  // Post-archive orphan subagent cleanup: watch stream and user actions.
+  server.handle(orphanPromptsSub, (input, context) => watchOrphanPrompts(input, context));
+  server.handle(orphanRestoreRpc, async ({ promptId }, { paseo }) => restoreAndCleanupOrphans(paseo, promptId));
+  server.handle(orphanDismissRpc, ({ promptId }) => dismissOrphanPrompt(promptId));
+
   const stopTidy = startTidyTimer();
   selfConnectSoon(() => true);
 
   registerHooks(server);
   return () => {
     stopTidy();
+    clearOrphans();
     closeSelfConnection();
   };
 }
