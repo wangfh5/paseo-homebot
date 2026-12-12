@@ -352,6 +352,7 @@ export const orphanPromptsSub = defineSubscription({
   event: z.object({
     prompts: z.array(orphanCleanupPrompt),
     restored: orphanRestoredEvent.optional(),
+    failedRestoreId: z.string().optional(),
   }),
 });
 

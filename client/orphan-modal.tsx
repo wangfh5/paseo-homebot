@@ -13,6 +13,7 @@ import {
 type Colors = PluginHostProps["theme"]["colors"];
 
 const EMPTY_INPUT = {};
+const MAX_PENDING_RESTORES = 20;
 const MAX_CACHED_RESTORES = 10;
 
 function statusDotColor(c: Colors, s: OrphanSubagent) {
@@ -97,6 +98,10 @@ export function OrphanCleanupModal({
 
   const sub = useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => {
     setPrompts(event.prompts);
+    if (event.failedRestoreId) {
+      pendingRestoreIds.current.delete(event.failedRestoreId);
+      receivedRestores.current.delete(event.failedRestoreId);
+    }
     if (event.restored) {
       const { restoreId, agentId, botId } = event.restored;
       if (pendingRestoreIds.current.delete(restoreId)) {
@@ -123,6 +128,7 @@ export function OrphanCleanupModal({
 
   const total = prompt.subagents.length;
   const flaggedCount = prompt.subagents.filter((s) => s.running || s.humanTouched).length;
+  const subLive = sub.status === "live";
 
   const runAction = async (kind: NonNullable<typeof busy>, fn: () => Promise<void>) => {
     if (busy) return;
@@ -146,6 +152,11 @@ export function OrphanCleanupModal({
         onOpenAgent?.(already.agentId, already.botId);
       } else {
         pendingRestoreIds.current.add(res.restoreId);
+        while (pendingRestoreIds.current.size > MAX_PENDING_RESTORES) {
+          const oldest = pendingRestoreIds.current.values().next().value;
+          if (!oldest) break;
+          pendingRestoreIds.current.delete(oldest);
+        }
       }
     });
 
@@ -154,13 +165,22 @@ export function OrphanCleanupModal({
       await dismiss({ promptId: prompt.id });
     });
 
+  const restoreDisabled = !!busy || !subLive;
   const button = { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 7 };
   const outline = [button, { borderWidth: 1, borderColor: colors.border }, busy && { opacity: 0.5 }];
-  const primary = [button, { backgroundColor: colors.accent }, busy && { opacity: 0.5 }];
+  const primary = [button, { backgroundColor: colors.accent }, restoreDisabled && { opacity: 0.5 }];
 
   const noun = total === 1 ? "subagent" : "subagents";
   const title = `Clean up ${total} leftover ${noun}?`;
-  const displayError = error ?? prompt.lastError ?? (sub.status === "error" ? `Live sync disconnected: ${sub.error.message}` : null);
+  const connectionNote =
+    sub.status === "error"
+      ? `Live sync disconnected: ${sub.error.message}`
+      : sub.status === "closed"
+        ? "Live sync closed. Reconnecting…"
+        : sub.status === "connecting"
+          ? "Connecting to host…"
+          : null;
+  const displayError = error ?? prompt.lastError ?? connectionNote;
 
   return (
     <Modal
@@ -206,7 +226,7 @@ export function OrphanCleanupModal({
             <Text style={{ color: colors.foreground, fontSize: 13 }}>{busy === "dismiss" ? "Dismissing…" : "Keep"}</Text>
           </Pressable>
 
-          <Pressable accessibilityRole="button" disabled={!!busy} onPress={handleRestore} style={primary}>
+          <Pressable accessibilityRole="button" disabled={restoreDisabled} onPress={handleRestore} style={primary}>
             <Text style={{ color: colors.accentForeground, fontSize: 13 }}>
               {busy === "restore" ? "Restoring…" : "Restore & ask bot"}
             </Text>

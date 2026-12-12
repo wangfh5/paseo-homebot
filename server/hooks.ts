@@ -151,7 +151,7 @@ export function registerHooks(server: PluginServerContext) {
   // Any interactive bot chat archived: check for still-unarchived subagents left behind (e.g. detached cross-workspace).
   server.addHook(
     "agent.archive.after",
-    safe("agent.archive.after", async ({ agent }, { paseo }) => {
+    safe("agent.archive.after", async ({ agent, archivedAt }, { paseo }) => {
       forgetChild(agent.id);
       if (agent.metadata?.[TIDY_KEY]) return;
       const hb = botMetaOf(agent.metadata);
@@ -162,7 +162,7 @@ export function registerHooks(server: PluginServerContext) {
         );
       }
       if (hb.role !== "scheduled") {
-        void checkOrphanSubagents(paseo, agent, hb).catch((error) =>
+        void checkOrphanSubagents(paseo, agent, hb, archivedAt).catch((error) =>
           console.error("[homebot] orphan subagent check failed:", String(error)),
         );
       }
