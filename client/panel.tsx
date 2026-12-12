@@ -313,7 +313,7 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
   const busy = follow.isPending || setHarness.isPending || action.isPending;
   const error = follow.error ?? setHarness.error ?? action.error;
   // Custom starts from what the schedule runs now, so changing only the mode needs no other pick.
-  const current: Draft = draft ?? { provider: row.harness.provider, model: row.harness.model, thinking: row.harness.thinkingOptionId, modeId: row.harness.modeId };
+  const current: Draft = draft ?? { provider: row.stored.provider, model: row.stored.model, thinking: row.stored.thinkingOptionId, modeId: row.stored.modeId };
   const when = [
     row.cadence,
     row.status === "active" && row.nextRunAt ? `next ${new Date(row.nextRunAt).toLocaleString()}` : cap(row.status),

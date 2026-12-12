@@ -93,6 +93,8 @@ const scheduleRow = z.object({
   lastRunAt: z.string().nullable(),
   /** What runs, with defaults spelled out where the host lists them. */
   harness,
+  /** The harness as stored in Paseo (null: unset, the default); the Custom editor starts from it. */
+  stored: harness,
   /** Follows the main chat's harness; otherwise keeps its own. */
   follow: z.boolean(),
   /** Why a custom schedule is custom: differed when first seen, edited outside Homebot, or set in the panel. */

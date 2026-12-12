@@ -1,6 +1,6 @@
 // node --test test/schedules.test.mts
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerHooks } from "node:module";
@@ -126,7 +126,9 @@ const paseo = {
   },
 } as never;
 
+let beforeInspect: ((id: string) => void | Promise<void>) | null = null;
 function fakeDaemon(list: Schedule[]) {
+  beforeInspect = null;
   const updates: Array<{ id: string; newAgentConfig: Record<string, string | null> }> = [];
   const client = {
     scheduleList: async () => ({ schedules: structuredClone(list), error: null }),
@@ -145,6 +147,10 @@ function fakeDaemon(list: Schedule[]) {
     schedulePause: async () => ({ schedule: null, error: "unused" }),
     scheduleResume: async () => ({ schedule: null, error: "unused" }),
     scheduleRunOnce: async () => ({ schedule: null, error: "unused" }),
+    scheduleInspect: async (o: { id: string }) => {
+      await beforeInspect?.(o.id);
+      return { schedule: structuredClone(list.find((x) => x.id === o.id) ?? null), error: null };
+    },
     close: () => {},
   };
   setScheduleClient(client);
@@ -277,4 +283,40 @@ test("an unresolvable main harness adopts nothing", async () => {
   assert.equal(rows[0].pending, true);
   assert.deepEqual(updates, []);
   assert.deepEqual(readStates(home), {});
+});
+
+test("an edit that lands while providers are looked up is not overwritten", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  const list = [sched("s1", home, { model: "opus", modeId: "bypassPermissions", thinkingOptionId: "medium" })];
+  const updates = fakeDaemon(list);
+  await reconcile(paseo, home);
+  writeMarker(home, { ...readMarker(home)!, main: { provider: "claude", model: "sonnet", modeId: "auto" } });
+  beforeInspect = () => void ((list[0].target as { config: Record<string, string> }).config.modeId = "auto");
+  const { rows } = await reconcile(paseo, home);
+  assert.deepEqual(updates, []);
+  assert.deepEqual([rows[0].follow, rows[0].note, rows[0].harness.modeId], [false, "edited", "auto"]);
+});
+
+test("a follower whose old provider is gone still takes the new target", async () => {
+  const home = bot({ provider: "codex", model: "gpt" });
+  const list = [sched("s1", home, { provider: "codex", model: "gpt", modeId: "full-access", thinkingOptionId: "low" })];
+  const updates = fakeDaemon(list);
+  assert.equal((await reconcile(paseo, home)).rows[0].follow, true);
+  // "gone" is a provider this host no longer lists; the schedule is unchanged since Homebot wrote it.
+  const s1 = list[0].target as { config: Record<string, string> };
+  s1.config.provider = "gone";
+  writeFileSync(join(home, ".homebot", "schedules.json"), JSON.stringify({ version: 1, schedules: { s1: { applied: H("gone", "gpt", "full-access", "low") } } }));
+  const gone = { ...paseo, providers: { ...(paseo as { providers: Record<string, unknown> }).providers, listModels: async (p: string) => (p === "gone" ? { models: [] } : (paseo as { providers: { listModels: (p: string) => unknown } }).providers.listModels(p)) } } as never;
+  await reconcile(gone, home);
+  assert.deepEqual(updates.map((u) => u.newAgentConfig), [{ provider: "codex", model: "gpt", modeId: "full-access", thinkingOptionId: "low" }]);
+});
+
+test("a custom harness keeps Default model and thinking unset", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  const updates = fakeDaemon([sched("s1", home, { provider: "codex", model: "gpt" })]);
+  const { rows } = await setScheduleHarness(paseo, "b1", "s1", { provider: "claude", model: null, thinking: null, modeId: "auto" });
+  assert.deepEqual(updates[0].newAgentConfig, { provider: "claude", model: null, modeId: "auto", thinkingOptionId: null });
+  assert.deepEqual(rows[0].stored, H("claude", null, "auto", null));
+  assert.deepEqual(rows[0].harness, H("claude", "opus", "auto", "medium"));
 });
