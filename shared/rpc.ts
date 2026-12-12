@@ -333,15 +333,26 @@ const orphanCleanupPrompt = z.object({
   botId: z.string(),
   botName: z.string(),
   createdAt: z.number(),
+  lastError: z.string().nullable().optional(),
   subagents: z.array(orphanSubagent),
 });
 export type OrphanCleanupPrompt = z.infer<typeof orphanCleanupPrompt>;
+
+const orphanRestoredEvent = z.object({
+  restoreId: z.string(),
+  agentId: z.string(),
+  botId: z.string(),
+});
+export type OrphanRestoredEvent = z.infer<typeof orphanRestoredEvent>;
 
 /** Streams the host's pending post-archive orphan-subagent cleanup prompts; keeps all clients in sync. */
 export const orphanPromptsSub = defineSubscription({
   name: "bot.orphans.watch",
   input: z.object({}),
-  event: z.object({ prompts: z.array(orphanCleanupPrompt) }),
+  event: z.object({
+    prompts: z.array(orphanCleanupPrompt),
+    restored: orphanRestoredEvent.optional(),
+  }),
 });
 
 /** Archives all (or a chosen subset) of the leftover subagents in a pending cleanup prompt. */
@@ -350,10 +361,12 @@ export const orphanArchiveRpc = defineRpc({
   input: z.object({
     promptId: z.string(),
     agentIds: z.array(z.string()).optional(),
+    mode: z.enum(["idle-only", "all"]).default("all"),
   }),
   output: z.object({
     archived: z.number(),
     skipped: z.number(),
+    stale: z.number(),
     failed: z.array(z.object({ id: z.string(), error: z.string() })),
   }),
 });
@@ -362,7 +375,7 @@ export const orphanArchiveRpc = defineRpc({
 export const orphanRestoreRpc = defineRpc({
   name: "bot.orphans.restore",
   input: z.object({ promptId: z.string() }),
-  output: z.object({ ok: z.literal(true), agentId: z.string() }),
+  output: z.object({ ok: z.literal(true), agentId: z.string(), restoreId: z.string() }),
 });
 
 /** Dismisses a pending cleanup prompt across all connected clients without touching the subagents. */

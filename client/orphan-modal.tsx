@@ -1,6 +1,6 @@
 import { type PluginHostProps, useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   type OrphanCleanupPrompt,
@@ -14,6 +14,7 @@ import {
 type Colors = PluginHostProps["theme"]["colors"];
 
 const EMPTY_INPUT = {};
+const MAX_CACHED_RESTORES = 10;
 
 function statusDotColor(c: Colors, s: OrphanSubagent) {
   if (s.running) return c.accent;
@@ -74,7 +75,8 @@ function SubagentRow({ subagent, colors, borderTop }: { subagent: OrphanSubagent
 
 /**
  * Always-mounted modal listening for post-archive orphan subagent prompts on the selected host.
- * Syncs across all connected clients: resolving or dismissing on one client closes it everywhere.
+ * `bot.orphans.watch` is the single source of truth so resolving or dismissing on any client
+ * stays strictly in sync across all connected devices.
  */
 export function OrphanCleanupModal({
   colors,
@@ -87,12 +89,29 @@ export function OrphanCleanupModal({
   const [busy, setBusy] = useState<null | "archive" | "archive-idle" | "restore" | "dismiss">(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Correlates background restore completion events so only the initiating client opens the restored tab.
+  const pendingRestoreIds = useRef(new Set<string>());
+  const receivedRestores = useRef(new Map<string, { agentId: string; botId: string }>());
+
   const archive = useRpc(orphanArchiveRpc);
   const restore = useRpc(orphanRestoreRpc);
   const dismiss = useRpc(orphanDismissRpc);
 
-  useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => {
+  const sub = useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => {
     setPrompts(event.prompts);
+    if (event.restored) {
+      const { restoreId, agentId, botId } = event.restored;
+      if (pendingRestoreIds.current.delete(restoreId)) {
+        onOpenAgent?.(agentId, botId);
+      } else {
+        receivedRestores.current.set(restoreId, { agentId, botId });
+        while (receivedRestores.current.size > MAX_CACHED_RESTORES) {
+          const oldest = receivedRestores.current.keys().next().value;
+          if (!oldest) break;
+          receivedRestores.current.delete(oldest);
+        }
+      }
+    }
   });
 
   const prompt = prompts[0] ?? null;
@@ -122,29 +141,33 @@ export function OrphanCleanupModal({
     }
   };
 
-  const dropLocal = (id: string) => setPrompts((prev) => prev.filter((p) => p.id !== id));
-
-  const handleArchive = (agentIds?: string[]) =>
-    void runAction(agentIds ? "archive-idle" : "archive", async () => {
-      const res = await archive({ promptId: prompt.id, ...(agentIds ? { agentIds } : {}) });
+  const handleArchive = (mode: "idle-only" | "all", agentIds?: string[]) =>
+    void runAction(mode === "idle-only" ? "archive-idle" : "archive", async () => {
+      const res = await archive({ promptId: prompt.id, mode, ...(agentIds ? { agentIds } : {}) });
       if (res.failed.length > 0) {
         setError(`Could not archive ${res.failed.length} subagent${res.failed.length === 1 ? "" : "s"}: ${res.failed[0]!.error}`);
-      } else {
-        dropLocal(prompt.id);
+      } else if (res.stale > 0) {
+        setError(
+          `${res.stale} subagent${res.stale === 1 ? " became" : "s became"} running or received a human reply and ${res.stale === 1 ? "was" : "were"} kept for review.`,
+        );
       }
     });
 
   const handleRestore = () =>
     void runAction("restore", async () => {
       const res = await restore({ promptId: prompt.id });
-      dropLocal(prompt.id);
-      onOpenAgent?.(res.agentId, prompt.botId);
+      const already = receivedRestores.current.get(res.restoreId);
+      if (already) {
+        receivedRestores.current.delete(res.restoreId);
+        onOpenAgent?.(already.agentId, already.botId);
+      } else {
+        pendingRestoreIds.current.add(res.restoreId);
+      }
     });
 
   const handleDismiss = () =>
     void runAction("dismiss", async () => {
       await dismiss({ promptId: prompt.id });
-      dropLocal(prompt.id);
     });
 
   const button = { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 7 };
@@ -153,6 +176,7 @@ export function OrphanCleanupModal({
 
   const noun = total === 1 ? "subagent" : "subagents";
   const title = `Clean up ${total} leftover ${noun}?`;
+  const displayError = error ?? prompt.lastError ?? (sub.status === "error" ? `Live sync disconnected: ${sub.error.message}` : null);
 
   return (
     <Modal
@@ -178,9 +202,11 @@ export function OrphanCleanupModal({
             overflow: "hidden",
           }}
         >
-          {prompt.subagents.map((s, i) => (
-            <SubagentRow key={s.id} subagent={s} colors={colors} borderTop={i > 0} />
-          ))}
+          <ScrollView style={{ maxHeight: 240 }}>
+            {prompt.subagents.map((s, i) => (
+              <SubagentRow key={s.id} subagent={s} colors={colors} borderTop={i > 0} />
+            ))}
+          </ScrollView>
         </View>
 
         {flaggedCount > 0 ? (
@@ -189,7 +215,7 @@ export function OrphanCleanupModal({
           </Text>
         ) : null}
 
-        {error ? <Text style={{ color: colors.statusDanger, fontSize: 12, lineHeight: 17 }}>{error}</Text> : null}
+        {displayError ? <Text style={{ color: colors.statusDanger, fontSize: 12, lineHeight: 17 }}>{displayError}</Text> : null}
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
           <Pressable accessibilityRole="button" disabled={!!busy} onPress={handleDismiss} style={outline}>
@@ -204,12 +230,12 @@ export function OrphanCleanupModal({
 
           {hasSplit ? (
             <>
-              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive()} style={outline}>
+              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive("all")} style={outline}>
                 <Text style={{ color: colors.foreground, fontSize: 13 }}>
                   {busy === "archive" ? "Archiving…" : `Archive all (${total})`}
                 </Text>
               </Pressable>
-              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive(safeIds)} style={primary}>
+              <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => handleArchive("idle-only", safeIds)} style={primary}>
                 <Text style={{ color: colors.accentForeground, fontSize: 13 }}>
                   {busy === "archive-idle" ? "Archiving…" : `Archive idle (${safeIds.length})`}
                 </Text>
@@ -219,7 +245,7 @@ export function OrphanCleanupModal({
             <Pressable
               accessibilityRole="button"
               disabled={!!busy}
-              onPress={() => handleArchive()}
+              onPress={() => handleArchive("all")}
               style={flaggedCount > 0 ? outline : primary}
             >
               <Text style={{ color: flaggedCount > 0 ? colors.statusDanger : colors.accentForeground, fontSize: 13 }}>

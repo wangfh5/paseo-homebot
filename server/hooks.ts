@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type BotRole, botMetaOf } from "../shared/rpc";
 import { type MainConfig, clearMainIfArchived, knownMainConfig, syncBots } from "./bots";
 import { capture } from "./handle";
-import { checkOrphanSubagents, recordBotChild } from "./orphans";
+import { checkOrphanSubagents, forgetChild, recordBotChild } from "./orphans";
 import { TIDY_KEY } from "./tidy";
 import { type HomebotJson, MARKER, botLabel, canonical, mainProvider, readRegular, readMarker } from "./home";
 
@@ -152,6 +152,7 @@ export function registerHooks(server: PluginServerContext) {
   server.addHook(
     "agent.archive.after",
     safe("agent.archive.after", async ({ agent }, { paseo }) => {
+      forgetChild(agent.id);
       if (agent.metadata?.[TIDY_KEY]) return;
       const hb = botMetaOf(agent.metadata);
       if (!hb) return;
