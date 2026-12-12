@@ -1,6 +1,6 @@
 import { type PluginHostProps, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   type OrphanCleanupPrompt,
@@ -13,8 +13,6 @@ import {
 type Colors = PluginHostProps["theme"]["colors"];
 
 const EMPTY_INPUT = {};
-const MAX_PENDING_RESTORES = 20;
-const MAX_CACHED_RESTORES = 10;
 
 function statusDotColor(c: Colors, s: OrphanSubagent) {
   if (s.running) return c.accent;
@@ -89,43 +87,9 @@ export function OrphanCleanupModal({
   const [busy, setBusy] = useState<null | "restore" | "dismiss">(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Correlates background restore completion events so only the initiating client opens the restored tab.
-  const pendingRestoreIds = useRef(new Set<string>());
-  const receivedRestores = useRef(new Map<string, { agentId: string; botId: string }>());
-  const settledRestoreIds = useRef(new Set<string>());
-
   const restore = useRpc(orphanRestoreRpc);
   const dismiss = useRpc(orphanDismissRpc);
-
-  const sub = useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => {
-    setPrompts(event.prompts);
-    if (event.failedRestoreId) {
-      const id = event.failedRestoreId;
-      const wasPending = pendingRestoreIds.current.delete(id);
-      receivedRestores.current.delete(id);
-      if (!wasPending) {
-        settledRestoreIds.current.add(id);
-        while (settledRestoreIds.current.size > MAX_PENDING_RESTORES) {
-          const oldest = settledRestoreIds.current.values().next().value;
-          if (!oldest) break;
-          settledRestoreIds.current.delete(oldest);
-        }
-      }
-    }
-    if (event.restored) {
-      const { restoreId, agentId, botId } = event.restored;
-      if (pendingRestoreIds.current.delete(restoreId)) {
-        onOpenAgent?.(agentId, botId);
-      } else {
-        receivedRestores.current.set(restoreId, { agentId, botId });
-        while (receivedRestores.current.size > MAX_CACHED_RESTORES) {
-          const oldest = receivedRestores.current.keys().next().value;
-          if (!oldest) break;
-          receivedRestores.current.delete(oldest);
-        }
-      }
-    }
-  });
+  const sub = useSubscription(orphanPromptsSub, EMPTY_INPUT, (event) => setPrompts(event.prompts));
 
   const prompt = prompts[0] ?? null;
   const promptId = prompt?.id ?? null;
@@ -153,22 +117,11 @@ export function OrphanCleanupModal({
     }
   };
 
+  // The server drops the prompt before waking the chat, so the modal closes at once; the tab opens once it is awake.
   const handleRestore = () =>
     void runAction("restore", async () => {
       const res = await restore({ promptId: prompt.id });
-      if (settledRestoreIds.current.delete(res.restoreId)) return;
-      const already = receivedRestores.current.get(res.restoreId);
-      if (already) {
-        receivedRestores.current.delete(res.restoreId);
-        onOpenAgent?.(already.agentId, already.botId);
-      } else {
-        pendingRestoreIds.current.add(res.restoreId);
-        while (pendingRestoreIds.current.size > MAX_PENDING_RESTORES) {
-          const oldest = pendingRestoreIds.current.values().next().value;
-          if (!oldest) break;
-          pendingRestoreIds.current.delete(oldest);
-        }
-      }
+      onOpenAgent?.(res.agentId, prompt.botId);
     });
 
   const handleDismiss = () =>

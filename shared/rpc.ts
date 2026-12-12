@@ -338,29 +338,18 @@ const orphanCleanupPrompt = z.object({
 });
 export type OrphanCleanupPrompt = z.infer<typeof orphanCleanupPrompt>;
 
-const orphanRestoredEvent = z.object({
-  restoreId: z.string(),
-  agentId: z.string(),
-  botId: z.string(),
-});
-export type OrphanRestoredEvent = z.infer<typeof orphanRestoredEvent>;
-
 /** Streams the host's pending post-archive orphan-subagent cleanup prompts; keeps all clients in sync. */
 export const orphanPromptsSub = defineSubscription({
   name: "bot.orphans.watch",
   input: z.object({}),
-  event: z.object({
-    prompts: z.array(orphanCleanupPrompt),
-    restored: orphanRestoredEvent.optional(),
-    failedRestoreId: z.string().optional(),
-  }),
+  event: z.object({ prompts: z.array(orphanCleanupPrompt) }),
 });
 
 /** Restores the archived bot chat by sending it a cleanup prompt covering its leftover subagents and worktrees. */
 export const orphanRestoreRpc = defineRpc({
   name: "bot.orphans.restore",
   input: z.object({ promptId: z.string() }),
-  output: z.object({ ok: z.literal(true), agentId: z.string(), restoreId: z.string() }),
+  output: z.object({ ok: z.literal(true), agentId: z.string() }),
 });
 
 /** Dismisses a pending cleanup prompt across all connected clients without touching the subagents. */
