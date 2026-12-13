@@ -81,6 +81,9 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     selected: c.surface2,
     pair: { borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 10, gap: 4 },
     peek: { position: "absolute" as const, left: -2, bottom: "100%" as const, marginBottom: 2, zIndex: 1, color: c.surface0, backgroundColor: c.foreground, fontSize: 11, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" as const },
+    // Paseo's primary (default) button at its regular size.
+    primary: { flexShrink: 0, minHeight: 32, paddingHorizontal: 16, borderRadius: 999, alignItems: "center" as const, justifyContent: "center" as const, backgroundColor: c.accent },
+    primaryText: { color: c.accentForeground, fontSize: 14, fontWeight: "500" as const },
     tag: { flexShrink: 0, color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: c.border, overflow: "hidden" as const },
     sectionLabel: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, textTransform: "uppercase" as const, letterSpacing: 0.4, marginTop: 4 },
     colors: c,
@@ -490,14 +493,14 @@ function HarnessForm({
   );
 }
 
-/** A sheet's footer action, outside its cards and right-aligned, with an optional short note (or error) to its left. */
+/** A sheet's main action as a primary button, outside its cards and right-aligned, with an optional short note (or error) to its left. */
 function SheetFooter({ note, error, label, disabled, onPress, styles }: { note?: string | null; error?: unknown; label: string; disabled?: boolean; onPress: () => void; styles: Styles }) {
   const text = error ? String((error as Error).message ?? error) : note;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 12 }}>
       {text ? <Text style={[error ? styles.error : styles.hint, { flexShrink: 1, textAlign: "right" }]}>{text}</Text> : null}
-      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.pill, disabled && { opacity: 0.5 }]}>
-        <Text style={[styles.hint, { color: styles.colors.foreground }]}>{label}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.primary, pressed && { opacity: 0.85 }, disabled && { opacity: 0.5 }]}>
+        <Text style={styles.primaryText}>{label}</Text>
       </Pressable>
     </View>
   );
