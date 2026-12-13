@@ -55,7 +55,7 @@ import {
 } from "../shared/rpc";
 import { type HarnessDraft, draftOf, planScheduleSave } from "../shared/schedule-edit";
 import { homebotPrefs } from "../shared/settings";
-import { HarnessPicker, harnessLabel, useHarnesses } from "./harness";
+import { harnessLabel, useHarnesses, useHarnessRows } from "./harness";
 import { DEFAULT_MODE, modeOptions } from "./mode-options";
 import { ConfirmNewMain, showChat } from "./new-main";
 
@@ -452,12 +452,55 @@ function BotSchedules({ botId, styles, open }: { botId: string; styles: Styles; 
 }
 
 type ScheduleList = { target: ScheduleHarness | null; targetUnattended: boolean };
-/** A provider's modes as a select (see `modeOptions`). Empty for a provider without modes. */
-function ModeSelect({ provider, value, onChange, disabled }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean }) {
+/** A provider's modes as a select (see `modeOptions`); null for a provider without modes, so a card leaves no empty row. */
+function useModeRow(provider: string, value: string | null, onChange: (modeId: string | null) => void, disabled?: boolean) {
   const modes = useModes(provider);
   const list = modes.data ?? [];
   if (!list.length && !value) return null;
-  return <SettingsSelect label="Mode" value={value ?? DEFAULT_MODE} options={modeOptions(list, value)} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
+  return <SettingsSelect key="mode" label="Mode" value={value ?? DEFAULT_MODE} options={modeOptions(list, value)} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
+}
+
+/**
+ * The harness form both sheets share: Model, Thinking and Mode as equal rows of one card, divided like any settings
+ * card, after an optional first row (the schedule sheet's Follow switch).
+ */
+function HarnessForm({
+  first,
+  value,
+  onHarness,
+  onMode,
+  disabled,
+  styles,
+}: {
+  first?: ReactNode;
+  value: HarnessDraft;
+  onHarness: (provider: string, model: string | null, thinking: string | null) => void;
+  onMode: (modeId: string | null) => void;
+  disabled?: boolean;
+  styles: Styles;
+}) {
+  const rows = useHarnessRows({ provider: value.provider, model: value.model, thinking: value.thinking, onChange: onHarness, disabled, colors: styles.colors });
+  const mode = useModeRow(value.provider, value.modeId, onMode, disabled);
+  return (
+    <SettingsCard>
+      {first}
+      {rows}
+      {mode}
+    </SettingsCard>
+  );
+}
+
+/** A sheet's footer action, outside its cards and right-aligned, with an optional short note (or error) to its left. */
+function SheetFooter({ note, error, label, disabled, onPress, styles }: { note?: string | null; error?: unknown; label: string; disabled?: boolean; onPress: () => void; styles: Styles }) {
+  const text = error ? String((error as Error).message ?? error) : note;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 12 }}>
+      {text ? <Text style={[error ? styles.error : styles.hint, { flexShrink: 1, textAlign: "right" }]}>{text}</Text> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.pill, disabled && { opacity: 0.5 }]}>
+        <Text style={[styles.hint, { color: styles.colors.foreground }]}>{label}</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; row: ScheduleRow; list: ScheduleList; onClose: () => void; styles: Styles }) {
@@ -500,32 +543,15 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
           {when.filter(Boolean).join(" · ")}
           {`\nSchedule ${row.id}. Its prompt and cadence are edited in Paseo's schedules.`}
         </Text>
-        <SettingsCard>
-          <SettingsSwitch
-            label="Follow main chat"
-            hint={explain}
-            value={following}
-            disabled={busy}
-            onValueChange={(on) => setEdit({ follow: on, draft: on ? draft : shown })}
-          />
-          <HarnessPicker
-            provider={shown.provider}
-            model={shown.model}
-            thinking={shown.thinking}
-            colors={styles.colors}
-            disabled={busy || following}
-            onChange={(provider, model, thinking) => setEdit({ follow: false, draft: { provider, model, thinking, modeId: provider === draft.provider ? draft.modeId : null } })}
-          />
-          <ModeSelect provider={shown.provider} value={shown.modeId} disabled={busy || following} onChange={(modeId) => setEdit({ follow: false, draft: { ...draft, modeId } })} />
-          <SettingsAction
-            label="Save"
-            hint="Written into the Paseo schedule, as its schedule page would."
-            actionLabel={follow.isPending || setHarness.isPending ? "Saving…" : "Save"}
-            disabled={plan.kind === "none" || busy}
-            onPress={save}
-          />
-        </SettingsCard>
-        {error ? <Text style={styles.error}>{String(error.message ?? error)}</Text> : null}
+        <HarnessForm
+          first={<SettingsSwitch key="follow" label="Follow main chat" hint={explain} value={following} disabled={busy} onValueChange={(on) => setEdit({ follow: on, draft: on ? draft : shown })} />}
+          value={shown}
+          disabled={busy || following}
+          onHarness={(provider, model, thinking) => setEdit({ follow: false, draft: { provider, model, thinking, modeId: provider === draft.provider ? draft.modeId : null } })}
+          onMode={(modeId) => setEdit({ follow: false, draft: { ...draft, modeId } })}
+          styles={styles}
+        />
+        <SheetFooter error={error} label={busy ? "Saving…" : "Save"} disabled={plan.kind === "none" || busy} onPress={save} styles={styles} />
       </Modal.Content>
     </Modal>
   );
@@ -973,52 +999,41 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
         <Modal.Content>
         <Text style={styles.hint}>Slack chats and fallback workers use this, mode included; following schedules take the model but run unattended.</Text>
         {current ? (
-          <SettingsCard>
-            <HarnessPicker
-              provider={current.provider}
-              model={current.model}
-              thinking={current.thinking}
-              colors={styles.colors}
-              disabled={save.isPending}
-              onChange={(provider, model, thinking) => {
-                // Another provider starts from its default mode: Claude's Auto, else the provider's own.
-                setDraft({ provider, model, thinking, modeId: provider === current.provider ? current.modeId : provider === "claude" ? "auto" : null });
-                setSaved(false);
-              }}
-            />
-            <ModeSelect
-              provider={current.provider}
-              value={current.modeId}
-              disabled={save.isPending}
-              onChange={(modeId) => {
-                setDraft({ ...current, modeId });
-                setSaved(false);
-              }}
-            />
-          </SettingsCard>
+          <HarnessForm
+            value={current}
+            disabled={save.isPending}
+            onHarness={(provider, model, thinking) => {
+              // Another provider starts from its default mode: Claude's Auto, else the provider's own.
+              setDraft({ provider, model, thinking, modeId: provider === current.provider ? current.modeId : provider === "claude" ? "auto" : null });
+              setSaved(false);
+            }}
+            onMode={(modeId) => {
+              setDraft({ ...current, modeId });
+              setSaved(false);
+            }}
+            styles={styles}
+          />
         ) : null}
-        <SettingsCard>
-          {saved ? (
-            <SettingsAction
-              label="Saved"
-              hint={`The current main chat keeps its harness. Start a new one to switch; the old one is archived.${save.data?.followed ? ` ${plural(save.data.followed, "schedule")} following the main chat now use${save.data.followed === 1 ? "s" : ""} it.` : ""}`}
-              actionLabel="New main chat"
-              onPress={() => {
-                setOpen(false);
-                onNewMain();
-              }}
-            />
-          ) : (
-            <SettingsAction
-              label="Save"
-              hint="Checked on this host first. Takes effect at the next main chat."
-              error={save.error ? String(save.error.message ?? save.error) : null}
-              actionLabel={save.isPending ? "Checking…" : "Save"}
-              disabled={!changed || save.isPending}
-              onPress={() => draft && save.mutate({ botId, ...draft }, { onSuccess: () => (setSaved(true), setDraft(null)) })}
-            />
-          )}
-        </SettingsCard>
+        {saved ? (
+          <SheetFooter
+            note={`Saved; the current main chat keeps its harness.${save.data?.followed ? ` ${plural(save.data.followed, "schedule")} now follow${save.data.followed === 1 ? "s" : ""} it.` : ""}`}
+            label="New main chat"
+            onPress={() => {
+              setOpen(false);
+              onNewMain();
+            }}
+            styles={styles}
+          />
+        ) : (
+          <SheetFooter
+            note="Takes effect at the next main chat."
+            error={save.error}
+            label={save.isPending ? "Checking…" : "Save"}
+            disabled={!changed || save.isPending}
+            onPress={() => draft && save.mutate({ botId, ...draft }, { onSuccess: () => (setSaved(true), setDraft(null)) })}
+            styles={styles}
+          />
+        )}
         </Modal.Content>
       </Modal>
     </>

@@ -38,21 +38,21 @@ const errorText = (e: unknown) => (e ? String((e as Error).message ?? e) : null)
  * as default stores no model (the bot follows the default). Thinking is its own row below, as in Paseo's composer,
  * since each model has its own levels. Another harness resets thinking; another model keeps it when it has it too.
  */
-export function HarnessPicker({
-  provider,
-  model,
-  thinking,
-  onChange,
-  disabled,
-  colors,
-}: {
+export function HarnessPicker(props: HarnessPickerProps) {
+  return <>{useHarnessRows(props)}</>;
+}
+
+type HarnessPickerProps = {
   provider: string;
   model: string | null;
   thinking: string | null;
   onChange: (provider: string, model: string | null, thinking: string | null) => void;
   disabled?: boolean;
   colors: Colors;
-}) {
+};
+
+/** The picker's rows (Model, its open menu, Thinking) as separate children, so a SettingsCard puts a divider between each. */
+export function useHarnessRows({ provider, model, thinking, onChange, disabled, colors }: HarnessPickerProps) {
   const { providers, models } = useHarnesses(provider);
   const [open, setOpen] = useState(false);
   const list = models.data ?? [];
@@ -71,35 +71,34 @@ export function HarnessPicker({
     setOpen(false);
   };
 
-  return (
-    <>
-      <SettingsRow label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Model: ${triggerLabel}`}
-          disabled={disabled}
-          onPress={() => setOpen((o) => !o)}
-          style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.surface2, opacity: disabled ? 0.5 : 1, maxWidth: 260 }}
-        >
-          <ProviderIcon provider={provider} size={14} color={colors.foreground} />
-          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, flexShrink: 1 }}>
-            {triggerLabel}
-          </Text>
-          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
-        </Pressable>
-      </SettingsRow>
-      {open ? <ModelMenu provider={provider} model={chosen?.id ?? null} providers={providers.data ?? []} onPick={pick} colors={colors} /> : null}
-      {levels.length > 0 || thinking ? (
-        <SettingsSelect
-          label="Thinking"
-          value={thinking ?? DEFAULT}
-          options={thinkingOptions}
-          disabled={disabled || models.isLoading}
-          onValueChange={(next) => onChange(provider, model, next === DEFAULT ? null : next)}
-        />
-      ) : null}
-    </>
-  );
+  return [
+    <SettingsRow key="model" label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Model: ${triggerLabel}`}
+        disabled={disabled}
+        onPress={() => setOpen((o) => !o)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.surface2, opacity: disabled ? 0.5 : 1, maxWidth: 260 }}
+      >
+        <ProviderIcon provider={provider} size={14} color={colors.foreground} />
+        <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, flexShrink: 1 }}>
+          {triggerLabel}
+        </Text>
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
+      </Pressable>
+    </SettingsRow>,
+    open ? <ModelMenu key="menu" provider={provider} model={chosen?.id ?? null} providers={providers.data ?? []} onPick={pick} colors={colors} /> : null,
+    levels.length > 0 || thinking ? (
+      <SettingsSelect
+        key="thinking"
+        label="Thinking"
+        value={thinking ?? DEFAULT}
+        options={thinkingOptions}
+        disabled={disabled || models.isLoading}
+        onValueChange={(next) => onChange(provider, model, next === DEFAULT ? null : next)}
+      />
+    ) : null,
+  ];
 }
 
 function ModelMenu({
