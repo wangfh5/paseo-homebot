@@ -79,7 +79,7 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     segments: { flexDirection: "row" as const, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: c.border, borderRadius: 7, overflow: "hidden" as const },
     selected: c.surface2,
     pair: { borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 10, gap: 4 },
-    tag: { color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: c.border, overflow: "hidden" as const },
+    tag: { flexShrink: 0, color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: c.border, overflow: "hidden" as const },
     sectionLabel: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, textTransform: "uppercase" as const, letterSpacing: 0.4, marginTop: 4 },
     colors: c,
   };
@@ -252,29 +252,30 @@ function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string;
   }, [confirmRun]);
   const active = row.status === "active";
   const ended = row.status === "completed";
+  const tag = row.pending ? "Waiting" : row.follow ? null : "Custom";
   const run = () => (confirmRun ? action.mutate({ botId, scheduleId: row.id, action: "run" }, { onSettled: () => setConfirmRun(false) }) : setConfirmRun(true));
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Open ${row.name ?? row.id}`} onPress={onPress} style={styles.row}>
       <ProviderIcon provider={row.harness.provider} size={16} color={active ? styles.colors.foreground : styles.muted} />
       <View style={styles.rowBody}>
-        <View style={[styles.trailing, { gap: 6 }]}>
-          <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }, !active && { color: styles.muted }]}>
-            {row.name ?? row.id}
-          </Text>
-          {row.pending ? <Text style={styles.tag}>Waiting</Text> : row.follow ? null : <Text style={styles.tag}>Custom</Text>}
-        </View>
-        <View style={[styles.trailing, { gap: 6 }]}>
-          <Text numberOfLines={1} style={[styles.hint, { flexShrink: 1 }]}>
-            {whenText(row)}
-          </Text>
-          {row.runs?.length ? (
-            <View style={[styles.trailing, { gap: 0 }]}>
-              {row.runs.map((r) => (
-                <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={open} styles={styles} />
-              ))}
-            </View>
-          ) : null}
-        </View>
+        <Text numberOfLines={1} style={[styles.title, !active && { color: styles.muted }]}>
+          {row.name ?? row.id}
+        </Text>
+        <Text numberOfLines={1} style={styles.hint}>
+          {whenText(row)}
+        </Text>
+        {row.runs?.length || tag ? (
+          <View style={[styles.trailing, { gap: 6, marginTop: 2 }]}>
+            {row.runs?.length ? (
+              <View style={[styles.trailing, { gap: 0, marginLeft: -2 }]}>
+                {row.runs.map((r) => (
+                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={open} styles={styles} />
+                ))}
+              </View>
+            ) : null}
+            {tag ? <Text style={styles.tag}>{tag}</Text> : null}
+          </View>
+        ) : null}
         {action.error ? <Text style={styles.error}>{String(action.error.message ?? action.error)}</Text> : null}
       </View>
       {ended ? null : (
