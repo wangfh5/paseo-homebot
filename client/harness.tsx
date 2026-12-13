@@ -11,8 +11,8 @@ import { ProfileIcon } from "./profile-icon";
 const DEFAULT = "__default";
 /** Below this width the picker drills down (harnesses, then one harness's models) instead of two columns. */
 const TWO_COLUMNS = 400;
-/** The open menu's space above and below, inside the Model row. */
-const MENU_GAP = 4;
+/** The Model row's inset (Paseo's settings rows pad 16): the open menu keeps it on the sides and below, matching the row's own padding above. */
+const ROW_INSET = 16;
 
 type Colors = PluginSurfaceProps["theme"]["colors"];
 type Model = { id: string; label: string; isDefault: boolean; legacy: boolean; thinking: { id: string; label: string }[]; defaultThinking: string | null };
@@ -282,7 +282,7 @@ function ModelMenu({
   return (
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      style={{ marginHorizontal: 12, marginTop: MENU_GAP, marginBottom: MENU_GAP, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surface1, overflow: "hidden" }}
+      style={{ marginHorizontal: ROW_INSET, marginBottom: ROW_INSET, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surface1, overflow: "hidden" }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
