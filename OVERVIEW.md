@@ -2,7 +2,7 @@
 
 **A bot is a Paseo workspace with a memory.** Homebot keeps the plugin small by using Paseo’s own chats, history, permissions, notifications, schedules and workers. Your harness loads instructions and skills. Homebot groups the chats by bot and maintains a shared Markdown memory across chats and models.
 
-Concretely, a bot is a home folder plus a Paseo workspace titled with the bot's name and labelled `bot`; the folder's `icon.svg` is its icon. The workspace holds one current main chat and any side chats you open in it. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested.
+Concretely, a bot is a home folder plus a Paseo workspace titled with the bot's name and labelled `bot`; the folder's `icon.svg` is its icon. The workspace holds one current main chat and any side chats you open in it. The main chat runs on Claude Code, Codex, pi or Antigravity; other Paseo providers can be picked but are untested. Each bot's icon in the Bots sidebar carries Paseo's status badge for everything the bot runs, in Paseo's order: needs input, error, working (spinning ring), waiting on subagents or background work (dashed ring), unread reply.
 
 ## How it works
 

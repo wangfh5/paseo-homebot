@@ -1,4 +1,4 @@
-import type { PluginIconProps, WorkspaceIndicator } from "@getpaseo/plugin";
+import type { PluginIconProps } from "@getpaseo/plugin";
 import {
   type PluginHostProps,
   type PluginScreenProps,
@@ -17,12 +17,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import { botIconOf, botMetaOf, botOpenMainRpc, botSyncRpc } from "../shared/rpc";
 import { OrphanCleanupModal } from "./orphan-modal";
+import { type Bucket, badgeBucket, waitingRingSvg } from "./status";
 
 type Colors = PluginHostProps["theme"]["colors"];
 
-/** Paseo's collapsed-row order: whatever needs you, then failures, then work in progress (then unread). */
-const LIVE = ["needs_input", "failed", "running"] as const;
-const LABELS = { needs_input: "Needs input", failed: "Error", running: "Working", attention: "Unread reply" } as const;
+const LABELS = { needs_input: "Needs input", failed: "Error", running: "Working", waiting: "Waiting", attention: "Unread reply" } as const;
 /** Paseo's sidebar dot colours (statusDot* in its theme); plugin themes carry only the softer status* tones. */
 const DOTS = {
   light: { needs_input: "#b37824", failed: "#f12e2f", running: "#268ae0", attention: "#299f51" },
@@ -56,16 +55,28 @@ function StatusRing({ color, halo }: { color: string; halo: string }) {
 }
 
 /** The bot's status on its icon's bottom-right corner, drawn like Paseo's project badge. Nothing when idle. */
-function StatusBadge({ bucket, colors }: { bucket: WorkspaceIndicator; colors: Colors }) {
+function StatusBadge({ bucket, colors }: { bucket: Bucket; colors: Colors }) {
   if (bucket === "done") return null;
   const dark = isDark(colors.surface0);
-  const color = DOTS[dark ? "dark" : "light"][bucket];
+  const color = DOTS[dark ? "dark" : "light"][bucket === "waiting" ? "running" : bucket];
   // A ring of sidebar colour separates the badge from the icon art (the sidebar is surface2 in light themes).
   const halo = dark ? colors.surface0 : colors.surface2;
   if (bucket === "running") {
     return (
       <View accessibilityRole="progressbar" accessibilityLabel={LABELS.running} style={{ position: "absolute", right: -5, bottom: -5 }}>
         <StatusRing color={color} halo={halo} />
+      </View>
+    );
+  }
+  if (bucket === "waiting") {
+    // The running ring's 14pt knockout, so the mark sits where the running ring does.
+    return (
+      <View
+        accessible
+        accessibilityLabel={LABELS.waiting}
+        style={{ position: "absolute", right: -5, bottom: -5, width: 14, height: 14, borderRadius: 7, backgroundColor: halo, alignItems: "center", justifyContent: "center" }}
+      >
+        <Icon icon={{ svg: waitingRingSvg(color) }} size={10} />
       </View>
     );
   }
@@ -113,8 +124,7 @@ function BotRow({ wsRef, hostLabel, colors, open }: {
     where: (a) =>
       ids.has(a.workspaceId) && !a.background && !a.parentAgentId && a.requiresAttention && a.attentionReason === "finished" && a.metadata.homebotDelivered !== true,
   });
-  const bucket: WorkspaceIndicator =
-    LIVE.find((b) => groups.some((g) => g.key === b && g.items.length > 0)) ?? (unread ? "attention" : "done");
+  const bucket = badgeBucket(groups.filter((g) => g.items.length > 0).map((g) => g.key), !!unread);
   const svg = bot?.svg ?? null;
   // A new component when the status changes: the row draws the icon at its own size, the badge rides on it.
   const RowIcon = useMemo(
