@@ -80,6 +80,7 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     segments: { flexDirection: "row" as const, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: c.border, borderRadius: 7, overflow: "hidden" as const },
     selected: c.surface2,
     pair: { borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 10, gap: 4 },
+    peek: { position: "absolute" as const, left: -2, bottom: "100%" as const, marginBottom: 2, zIndex: 1, color: c.surface0, backgroundColor: c.foreground, fontSize: 11, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" as const },
     tag: { flexShrink: 0, color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: c.border, overflow: "hidden" as const },
     sectionLabel: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, textTransform: "uppercase" as const, letterSpacing: 0.4, marginTop: 4 },
     colors: c,
@@ -215,7 +216,7 @@ function runColor(c: Styles["colors"], status: ScheduleRun["status"]) {
   return status === "succeeded" ? c.statusSuccess : status === "failed" ? c.statusDanger : c.foregroundMuted;
 }
 
-/** A run as a small dot, display only: hovering or long-pressing shows its date and result next to the dots. */
+/** A run as a small dot, display only: hovering or long-pressing shows its date and result in a tooltip above the dots. */
 function RunDot({ run, onPeek, styles }: { run: ScheduleRun; onPeek: (run: ScheduleRun | null) => void; styles: Styles }) {
   return (
     <Pressable
@@ -292,10 +293,9 @@ function ScheduleRowItem({ botId, row, onPress, styles }: { botId: string; row: 
                 ))}
               </View>
             ) : null}
+            {tag ? <Text style={styles.tag}>{tag}</Text> : null}
             {peek ? (
-              <Text numberOfLines={1} style={[styles.hint, { flexShrink: 1 }]}>{`${when(peek.startedAt)} · ${RESULT[peek.status]}`}</Text>
-            ) : tag ? (
-              <Text style={styles.tag}>{tag}</Text>
+              <Text numberOfLines={1} pointerEvents="none" style={styles.peek}>{`${when(peek.startedAt)} · ${RESULT[peek.status]}`}</Text>
             ) : null}
           </View>
         ) : null}
