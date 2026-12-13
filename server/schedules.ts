@@ -404,6 +404,9 @@ async function mineOrThrow(api: ScheduleClient, home: string, scheduleId: string
   return s;
 }
 
+/** How long Run now waits for Paseo before answering with the run in progress. */
+export const RUN_WAIT_MS = 2000;
+
 /** Runs shown per schedule in the panel. */
 export const RUNS_SHOWN = 5;
 
@@ -488,8 +491,14 @@ export async function scheduleAction(paseo: PaseoApi, botId: string, scheduleId:
   const home = await homeOf(paseo, botId);
   const api = await schedules();
   await mineOrThrow(api, home, scheduleId);
-  const call = action === "pause" ? api.schedulePause : action === "resume" ? api.scheduleResume : api.scheduleRunOnce;
-  ok(await call.call(api, { id: scheduleId }), scheduleId);
+  if (action === "run") {
+    // Paseo answers run-once when the run ends. Wait only long enough to catch a refusal, then show it running.
+    const started = api.scheduleRunOnce({ id: scheduleId }).then((reply) => ok(reply, scheduleId));
+    started.catch((error) => console.error(`[homebot] run of schedule ${scheduleId} failed:`, String(error)));
+    await Promise.race([started, new Promise((resolve) => setTimeout(resolve, RUN_WAIT_MS))]);
+    return panelList(paseo, home);
+  }
+  ok(await (action === "pause" ? api.schedulePause({ id: scheduleId }) : api.scheduleResume({ id: scheduleId })), scheduleId);
   return panelList(paseo, home);
 }
 

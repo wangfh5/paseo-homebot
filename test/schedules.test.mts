@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { MODE_POLICY, botSchedules, decide, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
+const { MODE_POLICY, botSchedules, decide, scheduleAction, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
   "../server/schedules.ts"
 );
 type Harness = import("../server/schedules.ts").Harness;
@@ -149,7 +149,12 @@ function fakeDaemon(list: Schedule[]) {
     },
     schedulePause: async () => ({ schedule: null, error: "unused" }),
     scheduleResume: async () => ({ schedule: null, error: "unused" }),
-    scheduleRunOnce: async () => ({ schedule: null, error: "unused" }),
+    scheduleRunOnce: async (o: { id: string }) => {
+      const s = list.find((x) => x.id === o.id)!;
+      if (s.name === "refused") return { schedule: null, error: "schedule is busy" };
+      s.runs = [...(s.runs ?? []), { agentId: null, status: "running" as const, startedAt: new Date().toISOString() }];
+      return new Promise<never>(() => {}); // Paseo answers when the run ends
+    },
     scheduleInspect: async (o: { id: string }) => {
       await beforeInspect?.(o.id);
       return { schedule: structuredClone(list.find((x) => x.id === o.id) ?? null), error: null };
@@ -336,4 +341,13 @@ test("the panel list carries each schedule's latest runs, oldest first, matched 
   assert.deepEqual(rows[1].runs, []);
   // The background sync's list skips the extra inspect calls.
   assert.equal((await reconcile(paseo, home)).rows[0].runs, undefined);
+});
+
+test("Run now answers once the run has started, and still reports a refusal", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  fakeDaemon([sched("s1", home, {}), { ...sched("s2", home, {}), name: "refused" }]);
+  const { rows } = await scheduleAction(paseo, "b1", "s1", "run");
+  assert.deepEqual(rows.find((r) => r.id === "s1")!.runs!.map((r) => r.status), ["running"]);
+  await assert.rejects(scheduleAction(paseo, "b1", "s2", "run"), /busy/);
 });
