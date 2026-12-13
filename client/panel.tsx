@@ -38,6 +38,7 @@ import {
   type ScheduleHarness,
   type ScheduleRow,
   type ScheduleRun,
+  botRunOpenRpc,
   botScheduleActionRpc,
   botScheduleFollowRpc,
   botScheduleHarnessRpc,
@@ -194,7 +195,7 @@ const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
 };
 
 /** A run as a small dot: green ok, red failed, grey running. Tapping it opens the run's chat. */
-function RunDot({ run, open, styles }: { run: ScheduleRun; open?: (id: string) => void; styles: Styles }) {
+function RunDot({ run, open, styles }: { run: ScheduleRun; open?: (agentId: string) => void; styles: Styles }) {
   const c = styles.colors;
   const color = run.status === "succeeded" ? c.statusSuccess : run.status === "failed" ? c.statusDanger : c.foregroundMuted;
   const label = `${run.status === "succeeded" ? "Ran" : run.status === "failed" ? "Failed" : "Running"} ${ago(run.startedAt)}`;
@@ -230,11 +231,12 @@ function RowIcon({ icon, label, onPress, disabled, styles, text }: { icon: strin
   );
 }
 
-/** "Daily at 08:00 · next in 21h", "Paused", "Ended". */
+/** "Daily 08:00 · next in 21h", "Daily 08:00 · paused". */
 function whenText(row: ScheduleRow) {
-  if (row.status === "completed") return `${row.cadence} · ended`;
-  if (row.status === "paused") return `${row.cadence} · paused`;
-  return [row.cadence, row.nextRunAt ? `next ${until(row.nextRunAt)}` : null].filter(Boolean).join(" · ");
+  const cadence = row.cadence.replace(/ at (?=\d)/, " ");
+  if (row.status === "completed") return `${cadence} · ended`;
+  if (row.status === "paused") return `${cadence} · paused`;
+  return [cadence, row.nextRunAt ? `next ${until(row.nextRunAt)}` : null].filter(Boolean).join(" · ");
 }
 
 /**
@@ -244,6 +246,9 @@ function whenText(row: ScheduleRow) {
 function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string; row: ScheduleRow; onPress: () => void; open?: (id: string) => void; styles: Styles }) {
   const queryClient = useQueryClient();
   const action = useMutation({ mutationFn: useRpc(botScheduleActionRpc), onSuccess: (data) => queryClient.setQueryData(schedulesKey(botId), data) });
+  const runOpen = useMutation({ mutationFn: useRpc(botRunOpenRpc) });
+  // An archived run is unarchived first: Paseo has no read-only view of an archived chat.
+  const openRun = open && ((agentId: string) => runOpen.mutate({ botId, scheduleId: row.id, agentId }, { onSuccess: () => open(agentId) }));
   const [confirmRun, setConfirmRun] = useState(false);
   useEffect(() => {
     if (!confirmRun) return;
@@ -269,14 +274,14 @@ function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string;
             {row.runs?.length ? (
               <View style={[styles.trailing, { gap: 0, marginLeft: -2 }]}>
                 {row.runs.map((r) => (
-                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={open} styles={styles} />
+                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={openRun} styles={styles} />
                 ))}
               </View>
             ) : null}
             {tag ? <Text style={styles.tag}>{tag}</Text> : null}
           </View>
         ) : null}
-        {action.error ? <Text style={styles.error}>{String(action.error.message ?? action.error)}</Text> : null}
+        {action.error || runOpen.error ? <Text style={styles.error}>{String((action.error ?? runOpen.error)?.message)}</Text> : null}
       </View>
       {ended ? null : (
         <View style={styles.trailing}>

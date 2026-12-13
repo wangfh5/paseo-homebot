@@ -44,6 +44,8 @@ export interface ScheduleClient {
   scheduleResume(options: { id: string }): Promise<Reply>;
   scheduleRunOnce(options: { id: string }): Promise<Reply>;
   scheduleInspect(options: { id: string }): Promise<Reply>;
+  /** Reloads a chat from storage, unarchiving it (what Paseo's Unarchive button does). */
+  refreshAgent(agentId: string): Promise<unknown>;
   close(): unknown;
 }
 
@@ -487,6 +489,20 @@ export async function scheduleAction(paseo: PaseoApi, botId: string, scheduleId:
   const call = action === "pause" ? api.schedulePause : action === "resume" ? api.scheduleResume : api.scheduleRunOnce;
   ok(await call.call(api, { id: scheduleId }), scheduleId);
   return panelList(paseo, home);
+}
+
+/** Unarchives a run's chat so it can be opened; only a chat that is a run of this bot's schedule. */
+export async function openRun(paseo: PaseoApi, botId: string, scheduleId: string, agentId: string) {
+  const home = await homeOf(paseo, botId);
+  const api = await schedules();
+  await mineOrThrow(api, home, scheduleId);
+  const runs = ok(await api.scheduleInspect({ id: scheduleId }), scheduleId).runs ?? [];
+  if (!runs.some((r) => r.agentId === agentId)) throw new Error(`Chat ${agentId} is not a run of schedule ${scheduleId}`);
+  const res = await paseo.agents.ref(agentId).refresh().catch(() => null);
+  if (!res || !res.agent.archivedAt) return { unarchived: false };
+  await api.refreshAgent(agentId);
+  console.log(`[homebot] unarchived run ${agentId} of schedule ${scheduleId} to open it`);
+  return { unarchived: true };
 }
 
 // --- background sync: plugin start, then every few minutes, catching hand edits of homebot.json or of schedules
