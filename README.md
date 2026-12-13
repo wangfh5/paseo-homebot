@@ -24,7 +24,7 @@ paseo plugin ls                                                    # homebot: ru
 
 Paseo compiles the TypeScript itself: no build step and no runtime npm dependencies. Then press "+" next to Bots in the sidebar.
 
-Select a bot under **Bots** on the left. In the **Bot** panel on the right, open **Main chat harness** to choose a model for the next main chat.
+Select a bot under **Bots** on the left. In the **Bot** panel on the right, open **Main chat harness** to choose a model, thinking level and mode for the next main chat.
 
 ![Paseo workspace with the Bots sidebar, main chat model picker and Bot panel](assets/harness.png)
 
