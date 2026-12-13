@@ -38,7 +38,6 @@ import {
   type ScheduleHarness,
   type ScheduleRow,
   type ScheduleRun,
-  botRunOpenRpc,
   botScheduleActionRpc,
   botScheduleFollowRpc,
   botScheduleHarnessRpc,
@@ -194,7 +193,10 @@ const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
   owner: "Set here.",
 };
 
-/** A run as a small dot: green ok, red failed, grey running. Tapping it opens the run's chat. */
+/**
+ * A run as a small dot: green ok, red failed, grey running. Tapping it opens the run's chat; a finished run's chat is
+ * archived, which Paseo shows with its own Unarchive button (it has no read-only view of an archived chat).
+ */
 function RunDot({ run, open, styles }: { run: ScheduleRun; open?: (agentId: string) => void; styles: Styles }) {
   const c = styles.colors;
   const color = run.status === "succeeded" ? c.statusSuccess : run.status === "failed" ? c.statusDanger : c.foregroundMuted;
@@ -246,9 +248,6 @@ function whenText(row: ScheduleRow) {
 function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string; row: ScheduleRow; onPress: () => void; open?: (id: string) => void; styles: Styles }) {
   const queryClient = useQueryClient();
   const action = useMutation({ mutationFn: useRpc(botScheduleActionRpc), onSuccess: (data) => queryClient.setQueryData(schedulesKey(botId), data) });
-  const runOpen = useMutation({ mutationFn: useRpc(botRunOpenRpc) });
-  // An archived run is unarchived first: Paseo has no read-only view of an archived chat.
-  const openRun = open && ((agentId: string) => runOpen.mutate({ botId, scheduleId: row.id, agentId }, { onSuccess: () => open(agentId) }));
   const [confirmRun, setConfirmRun] = useState(false);
   useEffect(() => {
     if (!confirmRun) return;
@@ -274,14 +273,14 @@ function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string;
             {row.runs?.length ? (
               <View style={[styles.trailing, { gap: 0, marginLeft: -2 }]}>
                 {row.runs.map((r) => (
-                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={openRun} styles={styles} />
+                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={open} styles={styles} />
                 ))}
               </View>
             ) : null}
             {tag ? <Text style={styles.tag}>{tag}</Text> : null}
           </View>
         ) : null}
-        {action.error || runOpen.error ? <Text style={styles.error}>{String((action.error ?? runOpen.error)?.message)}</Text> : null}
+        {action.error ? <Text style={styles.error}>{String(action.error.message ?? action.error)}</Text> : null}
       </View>
       {ended ? null : (
         <View style={styles.trailing}>

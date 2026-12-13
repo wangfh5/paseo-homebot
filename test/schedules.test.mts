@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { MODE_POLICY, botSchedules, decide, openRun, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
+const { MODE_POLICY, botSchedules, decide, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
   "../server/schedules.ts"
 );
 type Harness = import("../server/schedules.ts").Harness;
@@ -126,7 +126,6 @@ const paseo = {
   },
 } as never;
 
-const refreshedIds: string[] = [];
 let beforeInspect: ((id: string) => void | Promise<void>) | null = null;
 function fakeDaemon(list: Schedule[]) {
   beforeInspect = null;
@@ -148,7 +147,6 @@ function fakeDaemon(list: Schedule[]) {
     schedulePause: async () => ({ schedule: null, error: "unused" }),
     scheduleResume: async () => ({ schedule: null, error: "unused" }),
     scheduleRunOnce: async () => ({ schedule: null, error: "unused" }),
-    refreshAgent: async (id: string) => refreshedIds.push(id),
     scheduleInspect: async (o: { id: string }) => {
       await beforeInspect?.(o.id);
       return { schedule: structuredClone(list.find((x) => x.id === o.id) ?? null), error: null };
@@ -335,18 +333,4 @@ test("the panel list carries each schedule's latest runs, oldest first, matched 
   assert.deepEqual(rows[1].runs, []);
   // The background sync's list skips the extra inspect calls.
   assert.equal((await reconcile(paseo, home)).rows[0].runs, undefined);
-});
-
-test("opening a run unarchives only an archived chat that is a run of this bot's schedule", async () => {
-  const home = bot({ provider: "claude", modeId: "auto" });
-  homeForBot = home;
-  const s1 = { ...sched("s1", home, {}), runs: [{ agentId: "old", status: "succeeded" as const, startedAt: "2026-12-01T08:00:00.000Z" }, { agentId: "live", status: "running" as const, startedAt: "2026-12-02T08:00:00.000Z" }] };
-  fakeDaemon([s1, sched("other", "/elsewhere", {})]);
-  refreshedIds.length = 0;
-  const withAgents = { ...(paseo as object), agents: { ref: (id: string) => ({ refresh: async () => ({ agent: { id, archivedAt: id === "old" ? "2026-12-01T09:00:00.000Z" : null } }) }) } } as never;
-  assert.deepEqual(await openRun(withAgents, "b1", "s1", "old"), { unarchived: true });
-  assert.deepEqual(await openRun(withAgents, "b1", "s1", "live"), { unarchived: false });
-  await assert.rejects(openRun(withAgents, "b1", "s1", "someone-else"), /not a run/);
-  await assert.rejects(openRun(withAgents, "b1", "other", "old"), /does not run in this bot's home/);
-  assert.deepEqual(refreshedIds, ["old"]);
 });

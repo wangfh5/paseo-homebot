@@ -97,14 +97,14 @@ A bot home:
 
 ## Recurring work
 
-Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists the schedules and recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
+Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists the schedules with their recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
 
 ```bash
 paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claude/<model> --mode auto \
   --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
 
-The **Schedules** section of the Bot panel lists these schedules (name, cadence, next run, active or paused, harness) and can pause, resume or run one now. Each one either **follows the main chat** or keeps a **Custom** harness:
+The **Schedules** section of the Bot panel shows one row per schedule: provider icon, name, cadence and next run ("Daily 08:00 · next in 21h"), its last five runs as dots (green done, red failed, grey running; tap one to open that run's chat), and buttons to pause (‖) or resume (▷) and to run now (↻, asks once more before it starts). Runs belong to their schedule by id, so a renamed schedule keeps its history and a deleted one takes its runs with it. A finished one-off schedule moves to a collapsed **Ended** list. A run's chat is archived when it ends; Paseo has no read-only view of an archived chat, so the dot opens Paseo's page for it, whose **Unarchive** shows the conversation. Tapping a row opens its harness sheet. Each schedule either **follows the main chat** or keeps a **Custom** harness, marked by a small Custom tag:
 
 - **Follow main chat** (the default for a schedule set up like the main chat): Homebot writes the main chat's provider, model and thinking level into the stored Paseo schedule, with the provider's unattended mode (the one Paseo flags `isUnattended`: Claude's Bypass, Codex's and Antigravity's Full access; the main chat's mode for a provider that flags none). It does so when you save **Main chat harness**, at plugin start, every 10 minutes and whenever the panel loads the list, so Paseo's own schedule page always shows what will run.
 - **Custom**: the schedule keeps its own harness. In a schedule's sheet, the **Follow main chat** switch sits above the model picker, thinking level and Mode select. While it is on they are greyed out and show the follow target; turned off they become editable, starting from what they showed. Nothing is written until **Save**, which covers both the switch and the pickers; closing the sheet discards unsaved changes. Saving with the switch off and unchanged pickers only stops following, and writes nothing to Paseo.

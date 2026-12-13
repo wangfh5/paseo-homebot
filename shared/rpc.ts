@@ -152,16 +152,6 @@ export const botScheduleHarnessRpc = defineRpc({
   output: scheduleList,
 });
 
-/**
- * Gets a run's chat ready to open. Paseo shows an archived chat only as an "Unarchive" placeholder, so an archived
- * run of this bot's schedule is unarchived first.
- */
-export const botRunOpenRpc = defineRpc({
-  name: "bot.run.open",
-  input: z.object({ botId: z.string(), scheduleId: z.string(), agentId: z.string() }),
-  output: z.object({ unarchived: z.boolean() }),
-});
-
 export const botScheduleActionRpc = defineRpc({
   name: "bot.schedule.action",
   input: z.object({ botId: z.string(), scheduleId: z.string(), action: z.enum(["pause", "resume", "run"]) }),
