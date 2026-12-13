@@ -8,6 +8,7 @@ import {
   findBot,
   listProviderModels,
   listProviderModes,
+  listProfiles,
   listProviders,
   newMain,
   retireBot,
@@ -48,6 +49,7 @@ import {
   orphanDismissRpc,
   orphanPromptsSub,
   orphanRestoreRpc,
+  profilesRpc,
   providersRpc,
   tidyHistoryRpc,
   tidyNowRpc,
@@ -83,6 +85,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(providersRpc, async (_input, { paseo }) => listProviders(paseo));
   server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
   server.handle(modesRpc, async ({ provider }, { paseo }) => listProviderModes(paseo, provider));
+  server.handle(profilesRpc, async (_input, { paseo }) => listProfiles(paseo));
   server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
   server.handle(botSetMainRpc, async ({ botId, provider, model, thinking, modeId }, { paseo }) => {
     const saved = await setBotMain(paseo, botId, provider, model, thinking ?? null, modeId);

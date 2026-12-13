@@ -342,6 +342,42 @@ export async function listProviderModes(paseo: PaseoApi, provider: string) {
   }));
 }
 
+/**
+ * This host's agent profiles whose provider is available, each with Paseo's labels joined into a summary. Only
+ * provider, model, mode and thinking are used: a profile's options and system prompt do not apply to a bot.
+ */
+export async function listProfiles(paseo: PaseoApi) {
+  const [{ config }, providers] = await Promise.all([paseo.config.get(), listProviders(paseo)]);
+  const profiles = (config.agentProfiles ?? []).filter((p) => providers.some((x) => x.id === p.provider));
+  const ids = [...new Set(profiles.map((p) => p.provider))];
+  // Labels are cosmetic: a provider whose models or modes fail to list falls back to ids.
+  const [models, modes] = await Promise.all([
+    Promise.all(ids.map((id) => listProviderModels(paseo, id).catch(() => []))),
+    Promise.all(ids.map((id) => listProviderModes(paseo, id).catch(() => []))),
+  ]);
+  return profiles.map((p) => {
+    const i = ids.indexOf(p.provider);
+    const model = p.model ? models[i].find((m) => m.id === p.model) : undefined;
+    const summary = [
+      providers.find((x) => x.id === p.provider)?.label ?? p.provider,
+      p.model ? (model?.label ?? p.model) : null,
+      p.modeId ? (modes[i].find((m) => m.id === p.modeId)?.label ?? p.modeId) : null,
+      p.thinkingOptionId ? (model?.thinking.find((t) => t.id === p.thinkingOptionId)?.label ?? p.thinkingOptionId) : null,
+    ];
+    return {
+      id: p.id,
+      name: p.name,
+      icon: p.icon ?? null,
+      color: p.color ?? null,
+      provider: p.provider,
+      model: p.model ?? null,
+      thinking: p.thinkingOptionId ?? null,
+      modeId: p.modeId ?? null,
+      summary: summary.filter(Boolean).join(" · "),
+    };
+  });
+}
+
 export async function botMain(paseo: PaseoApi, botId: string) {
   const marker = mustMarker((await findBot(paseo, botId)).meta.home);
   const provider = mainProvider(marker);

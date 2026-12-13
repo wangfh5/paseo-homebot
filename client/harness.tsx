@@ -4,11 +4,15 @@ import { Icon, ProviderIcon, ScrollView, SettingsRow, SettingsSelect, TextInput 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { modelsRpc, providersRpc } from "../shared/rpc";
+import { modelsRpc, profilesRpc, providersRpc } from "../shared/rpc";
+import { type HarnessDraft, type HarnessProfile, draftOfProfile, profileOf } from "../shared/schedule-edit";
+import { ProfileIcon } from "./profile-icon";
 
 const DEFAULT = "__default";
 /** Below this width the picker drills down (harnesses, then one harness's models) instead of two columns. */
 const TWO_COLUMNS = 400;
+/** The open menu's space above and below, inside the Model row. */
+const MENU_GAP = 4;
 
 type Colors = PluginSurfaceProps["theme"]["colors"];
 type Model = { id: string; label: string; isDefault: boolean; legacy: boolean; thinking: { id: string; label: string }[]; defaultThinking: string | null };
@@ -23,6 +27,12 @@ export function useHarnesses(provider: string) {
   const providers = useQuery({ queryKey: providersKey, queryFn: () => listProviders({}), staleTime: 60_000 });
   const models = useQuery({ queryKey: modelsKey(provider), queryFn: () => listModels({ provider }), staleTime: 60_000, retry: false });
   return { providers, models };
+}
+
+/** This host's agent profiles, for the harness form. */
+export function useProfiles(enabled = true) {
+  const list = useRpc(profilesRpc);
+  return useQuery({ queryKey: ["homebot.profiles"], queryFn: () => list({}), staleTime: 60_000, retry: false, enabled });
 }
 
 export function harnessLabel(providers: readonly { id: string; label: string }[] | undefined, provider: string) {
@@ -49,15 +59,24 @@ type HarnessPickerProps = {
   onChange: (provider: string, model: string | null, thinking: string | null) => void;
   disabled?: boolean;
   colors: Colors;
+  /** With these, the menu lists this host's agent profiles first; picking one sets all four fields at once. */
+  modeId?: string | null;
+  onProfile?: (draft: HarnessDraft) => void;
 };
 
-/** The picker's rows (Model, its open menu, Thinking) as separate children, so a SettingsCard puts a divider between each. */
-export function useHarnessRows({ provider, model, thinking, onChange, disabled, colors }: HarnessPickerProps) {
+/**
+ * The picker's rows (Model with its open menu, then Thinking) as separate children, so a SettingsCard divides them.
+ * When the fields exactly equal a profile, the Model row names that profile instead of the model.
+ */
+export function useHarnessRows({ provider, model, thinking, onChange, disabled, colors, modeId, onProfile }: HarnessPickerProps) {
   const { providers, models } = useHarnesses(provider);
+  const profiles = useProfiles(!!onProfile);
+  const profile = onProfile ? profileOf(profiles.data, { provider, model, thinking, modeId: modeId ?? null }) : undefined;
   const [open, setOpen] = useState(false);
   const list = models.data ?? [];
   const chosen = model ? list.find((m) => m.id === model) : defaultOf(list);
-  const triggerLabel = models.isLoading ? "…" : (chosen?.label ?? model ?? "Default model");
+  const modelLabel = models.isLoading ? "…" : (chosen?.label ?? model ?? "Default model");
+  const triggerLabel = profile?.name ?? modelLabel;
 
   const levels = chosen?.thinking ?? [];
   const defaultLevel = levels.find((t) => t.id === chosen?.defaultThinking)?.label ?? chosen?.defaultThinking;
@@ -70,24 +89,42 @@ export function useHarnessRows({ provider, model, thinking, onChange, disabled, 
     onChange(nextProvider, nextModel, keep);
     setOpen(false);
   };
+  const pickProfile = (p: HarnessProfile) => {
+    onProfile?.(draftOfProfile(p));
+    setOpen(false);
+  };
 
   return [
-    <SettingsRow key="model" label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
+    // The open menu belongs to the Model row: one card child, so the card's divider falls only after it.
+    <View key="model">
+    <SettingsRow label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Model: ${triggerLabel}`}
+        accessibilityLabel={profile ? `Model: ${profile.name} (${modelLabel})` : `Model: ${triggerLabel}`}
         disabled={disabled}
         onPress={() => setOpen((o) => !o)}
         style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: colors.surface2, opacity: disabled ? 0.5 : 1, maxWidth: 260 }}
       >
-        <ProviderIcon provider={provider} size={14} color={colors.foreground} />
+        {profile ? <ProfileIcon profile={profile} size={14} colors={colors} /> : <ProviderIcon provider={provider} size={14} color={colors.foreground} />}
         <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13, flexShrink: 1 }}>
           {triggerLabel}
         </Text>
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
       </Pressable>
-    </SettingsRow>,
-    open ? <ModelMenu key="menu" provider={provider} model={chosen?.id ?? null} providers={providers.data ?? []} onPick={pick} colors={colors} /> : null,
+    </SettingsRow>
+    {open ? (
+      <ModelMenu
+        provider={provider}
+        model={chosen?.id ?? null}
+        providers={providers.data ?? []}
+        onPick={pick}
+        profiles={onProfile ? (profiles.data ?? []) : []}
+        profile={profile?.id ?? null}
+        onProfile={pickProfile}
+        colors={colors}
+      />
+    ) : null}
+    </View>,
     levels.length > 0 || thinking ? (
       <SettingsSelect
         key="thinking"
@@ -106,19 +143,26 @@ function ModelMenu({
   model,
   providers,
   onPick,
+  profiles,
+  profile,
+  onProfile,
   colors,
 }: {
   provider: string;
   model: string | null;
   providers: readonly { id: string; label: string }[];
   onPick: (provider: string, model: Model, all: readonly Model[]) => void;
+  profiles: readonly HarnessProfile[];
+  /** The profile the fields equal: it is checked instead of a model. */
+  profile: string | null;
+  onProfile: (profile: HarnessProfile) => void;
   colors: Colors;
 }) {
   const listModels = useRpc(modelsRpc);
   const [query, setQuery] = useState("");
   const [browsing, setBrowsing] = useState(provider);
-  // Narrow: null shows the harness list, a value shows that harness's models.
-  const [drilled, setDrilled] = useState<string | null>(provider);
+  // Narrow: null shows the profiles and harness list, a value shows that harness's models.
+  const [drilled, setDrilled] = useState<string | null>(profiles.length ? null : provider);
   const [width, setWidth] = useState(0);
   const [showLegacy, setShowLegacy] = useState(false);
   const wide = width >= TWO_COLUMNS;
@@ -144,8 +188,33 @@ function ModelMenu({
   const muted = { color: colors.foregroundMuted, fontSize: 12 };
   const note = (text: string, danger = false) => <Text style={{ color: danger ? colors.statusDanger : colors.foregroundMuted, fontSize: 12, padding: 12 }}>{text}</Text>;
 
+  const heading = (text: string) => <Text style={[muted, { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4 }]}>{text}</Text>;
+
+  // Profiles first, as in Paseo's picker: icon, name, then what it sets.
+  const profileRow = (p: HarnessProfile) => (
+    <Pressable key={`profile/${p.id}`} accessibilityRole="button" accessibilityLabel={`${p.name} (${p.summary})`} onPress={() => onProfile(p)} style={row(p.id === profile)}>
+      <ProfileIcon profile={p} size={16} colors={colors} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 13 }}>
+          {p.name}
+        </Text>
+        <Text numberOfLines={1} style={muted}>
+          {p.summary}
+        </Text>
+      </View>
+      {p.id === profile ? <Icon name="Check" size={14} color={colors.foreground} /> : null}
+    </Pressable>
+  );
+  const shownProfiles = q ? profiles.filter((p) => `${p.name} ${p.summary}`.toLowerCase().includes(q)) : profiles;
+  const profileBlock = shownProfiles.length ? (
+    <View style={{ borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 4 }}>
+      {heading("Profiles")}
+      {shownProfiles.map(profileRow)}
+    </View>
+  ) : null;
+
   const modelRow = (id: string, m: Model, list: readonly Model[]) => {
-    const selected = id === provider && m.id === model;
+    const selected = !profile && id === provider && m.id === model;
     return (
       <Pressable key={`${id}/${m.id}`} accessibilityRole="button" accessibilityLabel={`${m.label} (${label(id)})`} onPress={() => onPick(id, m, list)} style={row(selected)}>
         <ProviderIcon provider={id} size={14} color={colors.foreground} />
@@ -201,7 +270,8 @@ function ModelMenu({
         .filter((m) => `${p.label} ${m.label} ${m.id}`.toLowerCase().includes(q))
         .map((m) => modelRow(p.id, m, modelsOf(p.id))),
     );
-    return hits.length ? hits : note(results.some((r) => r.isLoading) ? "Searching…" : "No model matches");
+    if (hits.length) return shownProfiles.length ? [<View key="models-heading">{heading("Models")}</View>, ...hits] : hits;
+    return shownProfiles.length ? null : note(results.some((r) => r.isLoading) ? "Searching…" : "No model matches");
   };
 
   const browse = (go: () => void) => () => {
@@ -212,14 +282,14 @@ function ModelMenu({
   return (
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      style={{ marginHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surface1, overflow: "hidden" }}
+      style={{ marginHorizontal: 12, marginTop: MENU_GAP, marginBottom: MENU_GAP, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surface1, overflow: "hidden" }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search models..."
+          placeholder={profiles.length ? "Search models and profiles..." : "Search models..."}
           placeholderTextColor={colors.foregroundMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -227,8 +297,13 @@ function ModelMenu({
         />
       </View>
       {width === 0 ? null : q ? (
-        <ScrollView style={{ maxHeight: 360 }}>{searchHits()}</ScrollView>
+        <ScrollView style={{ maxHeight: 360 }}>
+          {profileBlock}
+          {searchHits()}
+        </ScrollView>
       ) : wide ? (
+        <>
+        {profileBlock}
         <View style={{ flexDirection: "row", height: 360 }}>
           <ScrollView style={{ width: Math.min(200, Math.round(width * 0.36)), flexGrow: 0, borderRightWidth: 1, borderRightColor: colors.border }}>
             {all.map((p) => harnessRow(p, p.id === browsing, browse(() => setBrowsing(p.id)), false))}
@@ -238,6 +313,7 @@ function ModelMenu({
             {modelList(browsing)}
           </ScrollView>
         </View>
+        </>
       ) : drilled ? (
         <ScrollView style={{ maxHeight: 360 }}>
           <Pressable accessibilityRole="button" accessibilityLabel="All harnesses" onPress={() => setDrilled(null)} style={[row(false), { paddingVertical: 8 }]}>
@@ -248,7 +324,11 @@ function ModelMenu({
           {modelList(drilled)}
         </ScrollView>
       ) : (
-        <ScrollView style={{ maxHeight: 360 }}>{all.map((p) => harnessRow(p, p.id === provider, browse(() => setDrilled(p.id)), true))}</ScrollView>
+        <ScrollView style={{ maxHeight: 360 }}>
+          {profileBlock}
+          {profileBlock ? heading("Providers") : null}
+          {all.map((p) => harnessRow(p, p.id === provider, browse(() => setDrilled(p.id)), true))}
+        </ScrollView>
       )}
     </View>
   );

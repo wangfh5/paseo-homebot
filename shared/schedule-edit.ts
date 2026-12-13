@@ -26,3 +26,20 @@ export function planScheduleSave(
   if (!same(draft, draftOf(row.stored))) return { kind: "harness", draft };
   return row.follow ? { kind: "unfollow" } : { kind: "none" };
 }
+
+/** An agent profile as the harness form uses it: Paseo's `daemon.agentProfiles` entry, its unset fields as null. */
+export interface HarnessProfile extends HarnessDraft {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  /** "Claude · Opus 5.5 · Auto · Medium", as Paseo's picker describes a profile. */
+  summary: string;
+}
+
+/** Picking a profile copies its four fields; the form saves them as concrete values, not as a link to the profile. */
+export const draftOfProfile = (p: HarnessProfile): HarnessDraft => ({ provider: p.provider, model: p.model, thinking: p.thinking, modeId: p.modeId });
+
+/** The first profile the fields exactly equal, so the form can name it; none when any field differs. */
+export const profileOf = <P extends HarnessProfile>(profiles: readonly P[] | undefined, draft: HarnessDraft): P | undefined =>
+  profiles?.find((p) => same(draftOfProfile(p), draft));
