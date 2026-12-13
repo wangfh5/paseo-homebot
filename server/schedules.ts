@@ -195,6 +195,10 @@ export function describeCadence(c: Cadence, hostZone = Intl.DateTimeFormat().res
     if (day) when = `${day} at ${times}`;
   } else if (/^\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     when = `Hourly at :${pad(minute)}`;
+  } else if (/^\*\/\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+    // Paseo's `--every 5m` is stored as `*/5 * * * *`.
+    const n = Number(minute.slice(2));
+    when = n === 1 ? "Every minute" : `Every ${n} min`;
   }
   return `${when ?? `cron ${c.expression}`}${zone}`;
 }

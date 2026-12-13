@@ -81,9 +81,12 @@ test("cadences read as words", () => {
   assert.equal(cron("30 6 13 12 *"), "Dec 13 at 06:30");
   assert.equal(cron("0 8 * * 1,3"), "Mon, Wed at 08:00");
   assert.equal(cron("5 * * * *"), "Hourly at :05");
-  assert.equal(cron("*/10 * * * *", "UTC"), "cron */10 * * * * (UTC)");
+  assert.equal(cron("*/10 * * * *", "UTC"), "Every 10 min (UTC)");
+  assert.equal(cron("0 0 1 */2 *"), "cron 0 0 1 */2 *");
   assert.equal(describeCadence({ type: "every", everyMs: 30 * 60_000 }), "Every 30 min");
   assert.equal(describeCadence({ type: "every", everyMs: 2 * 3_600_000 }), "Every 2 hours");
+  assert.equal(describeCadence({ type: "cron", expression: "*/1 * * * *" }, "UTC"), "Every minute");
+  assert.equal(describeCadence({ type: "cron", expression: "*/15 * * * *" }, "UTC"), "Every 15 min");
 });
 
 // --- reconcile against a fake daemon

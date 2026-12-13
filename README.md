@@ -37,7 +37,7 @@ Open `memory/MEMORY.md` in Files to see what carries across chats. Each dated li
 - **Memory → History** shows changes from both tasks. Restore returns the memory files to a previous snapshot and can overwrite newer edits. The log keeps the restore entry.
 
 <p align="center">
-  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, scheduled runs and both memory tasks" width="390" align="middle"></a>
+  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, schedules with their recent runs, and Chat tidy-up" width="390" align="middle"></a>
   <a href="assets/memory.png"><img src="assets/memory.png" alt="Last run expanded to show a new preference and a changed meeting time in MEMORY.md" width="390" align="middle"></a>
 </p>
 
