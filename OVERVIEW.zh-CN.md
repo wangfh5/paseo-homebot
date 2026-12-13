@@ -30,6 +30,7 @@ harness 直接从 home 文件夹读取 bot 的灵魂和技能：`AGENTS.md` 链�
 - 新建 bot（"+" 或 Command Center）需要填名字、选图标（机器人、猫、猫头鹰或幽灵，配六种渐变色之一；不选颜色就按 bot id 挑一个）、主对话的模型（一个仿 Paseo 的选择器：搜索框，左边 harness，右边它们的模型，旧模型折叠；列出本机已就绪的所有 provider；默认是 Claude 的默认模型）和思考强度，以及上级文件夹，然后在 `~/Bots/<name>` 下创建 home 和对应的工作区。之后可以替换 `icon.svg`，或者让 bot 自己画一个。表单的"Existing folder"页（或 Command Center 的"Adopt folder as bot…"）可以把已有文件夹变成 bot，或者让从另一台主机拷过来的 bot home 重新活过来。"New bot…"不接受已有文件的文件夹；那种情况请用认领。
 - 在 bot 工作区里：Command Center 的"New main chat"，或在任意 bot 对话里输入 `/newmain`。旧主对话直接归档，不额外跑一轮（夜间整理仍会读它）；`/newmain save` 会先让它把值得长期保留的内容存进记忆；`/newmain force` 即使有 worker 在跑也照换。Paseo 0.19.1 不能按工作区隐藏 Command Center 项，所以它在别处也会出现，并回答"Not a bot workspace"。
 - 右侧 Explorer 的 **Bot** 面板列出对话、最近的定时任务和记忆管理入口。**Main chat harness** 的选择从下一个主对话生效。安装可选的 [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) 后，可以打开 Slack 设置。渠道对话默认闲置 3 天后归档，可在 **Auto-archive channel chats** 调整或关闭。手动创建的次对话不受影响。
+- 归档一个 bot 对话时，如果它在其他工作区里还留有活跃的子 agent（同一工作区的由 Paseo 自己一并归档），会弹出 **Clean up leftover subagents?** 提示：**Keep** 保持不动；**Restore & ask bot** 恢复该对话，并让它清理这些子 agent 及为它们建的临时工作区。
 - 定期任务：用 bot home 作为工作目录创建一个 Paseo 定时任务，用上面任意一种 harness 都行。每次运行都是一个知道 bot 灵魂和记忆的新对话，结束后归档；没什么要报告的运行回复 `NO_REPLY`。
 
 ## 设置与限制
