@@ -83,3 +83,21 @@ test("a provider's modes flag the one Paseo starts it in, so an unset mode can b
   assert.deepEqual(modes.filter((m) => m.isDefault).map((m) => m.id), ["auto-review"]);
   assert.deepEqual((await listProviderModes(daemon(""), "claude")).filter((m) => m.isDefault), []);
 });
+
+test("the Mode select names an unset mode's effective default, in every sheet", async () => {
+  const { DEFAULT_MODE, modeOptions } = await import("../client/mode-options.ts");
+  const list = [
+    { id: "accept-edits", label: "Accept edits", unattended: false },
+    { id: "full-access", label: "Full access", unattended: true, isDefault: true },
+  ];
+  assert.deepEqual(modeOptions(list, null), [
+    { value: DEFAULT_MODE, label: "Default (Full access)" },
+    { value: "accept-edits", label: "Accept edits" },
+    { value: "full-access", label: "Full access (unattended)" },
+  ]);
+  // A set mode has no Default entry; one the provider no longer lists is kept.
+  assert.deepEqual(modeOptions(list, "accept-edits").map((o) => o.value), ["accept-edits", "full-access"]);
+  assert.deepEqual(modeOptions(list, "gone").at(-1), { value: "gone", label: "gone" });
+  // A host that flags no default (older Paseo) keeps the plain label.
+  assert.equal(modeOptions([{ id: "a", label: "A", unattended: false }], null)[0].label, "Default");
+});

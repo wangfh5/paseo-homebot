@@ -55,6 +55,7 @@ import {
 import { type HarnessDraft, draftOf, planScheduleSave } from "../shared/schedule-edit";
 import { homebotPrefs } from "../shared/settings";
 import { HarnessPicker, harnessLabel, useHarnesses } from "./harness";
+import { DEFAULT_MODE, modeOptions } from "./mode-options";
 import { ConfirmNewMain, showChat } from "./new-main";
 
 /** Styles only for the few rows the settings kit has no component for: tappable list rows and change lines. */
@@ -293,23 +294,12 @@ function BotSchedules({ botId, styles }: { botId: string; styles: Styles }) {
 }
 
 type ScheduleList = { target: ScheduleHarness | null; targetUnattended: boolean };
-const DEFAULT_MODE = "__default";
-
-/**
- * A provider's modes as a select; Paseo flags the unattended one. Empty for a provider without modes. `showDefault`
- * names the mode an unset value means, as "Default (Full access)".
- */
-function ModeSelect({ provider, value, onChange, disabled, showDefault }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean; showDefault?: boolean }) {
+/** A provider's modes as a select (see `modeOptions`). Empty for a provider without modes. */
+function ModeSelect({ provider, value, onChange, disabled }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean }) {
   const modes = useModes(provider);
   const list = modes.data ?? [];
   if (!list.length && !value) return null;
-  const fallback = showDefault ? list.find((m) => m.isDefault)?.label : undefined;
-  const options = [
-    ...(value ? [] : [{ value: DEFAULT_MODE, label: fallback ? `Default (${fallback})` : "Default" }]),
-    ...list.map((m) => ({ value: m.id, label: m.unattended ? `${m.label} (unattended)` : m.label })),
-    ...(value && !list.some((m) => m.id === value) ? [{ value, label: value }] : []),
-  ];
-  return <SettingsSelect label="Mode" value={value ?? DEFAULT_MODE} options={options} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
+  return <SettingsSelect label="Mode" value={value ?? DEFAULT_MODE} options={modeOptions(list, value)} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
 }
 
 function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; row: ScheduleRow; list: ScheduleList; onClose: () => void; styles: Styles }) {
@@ -862,7 +852,6 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
             <ModeSelect
               provider={current.provider}
               value={current.modeId}
-              showDefault
               disabled={save.isPending}
               onChange={(modeId) => {
                 setDraft({ ...current, modeId });
