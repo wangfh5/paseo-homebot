@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { botMain, setBotMain } = await import("../server/bots.ts");
+const { botMain, listProviderModes, setBotMain } = await import("../server/bots.ts");
 
 const homes: string[] = [];
 afterEach(() => {
@@ -40,6 +40,7 @@ function daemon(home: string) {
       listModels: async (provider: string) => ({
         models: provider === "claude" ? [{ id: "opus", isDefault: true, thinkingOptions: [{ id: "medium" }] }] : [{ id: "gpt", isDefault: true }],
       }),
+      snapshot: async () => ({ entries: [{ provider: "codex", defaultModeId: "auto-review" }] }),
       listModes: async (provider: string) => ({ modes: provider === "claude" ? [{ id: "default" }, { id: "auto" }, { id: "bypassPermissions" }] : provider === "codex" ? [{ id: "auto-review" }, { id: "full-access" }] : [] }),
     },
   } as never;
@@ -75,4 +76,10 @@ test("a mode the provider does not list is refused and homebot.json is left as i
   const before = readFileSync(join(home, "homebot.json"), "utf8");
   await assert.rejects(setBotMain(daemon(home), "b1", "claude", null, null, "full-access"), /not a claude mode/);
   assert.equal(readFileSync(join(home, "homebot.json"), "utf8"), before);
+});
+
+test("a provider's modes flag the one Paseo starts it in, so an unset mode can be named", async () => {
+  const modes = await listProviderModes(daemon(""), "codex");
+  assert.deepEqual(modes.filter((m) => m.isDefault).map((m) => m.id), ["auto-review"]);
+  assert.deepEqual((await listProviderModes(daemon(""), "claude")).filter((m) => m.isDefault), []);
 });

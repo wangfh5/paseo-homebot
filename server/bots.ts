@@ -327,10 +327,19 @@ export async function listProviderModels(paseo: PaseoApi, provider: string) {
   }));
 }
 
-/** A provider's modes; `unattended` is Paseo's `isUnattended` flag (listed from Paseo 0.21 on, so false on older hosts). */
+/**
+ * A provider's modes; `unattended` is Paseo's `isUnattended` flag (listed from Paseo 0.21 on, so false on older hosts),
+ * `isDefault` the provider's default mode from Paseo's provider snapshot.
+ */
 export async function listProviderModes(paseo: PaseoApi, provider: string) {
-  const { modes } = await paseo.providers.listModes(provider);
-  return (modes ?? []).map((m) => ({ id: m.id, label: m.label ?? m.id, unattended: (m as { isUnattended?: boolean }).isUnattended === true }));
+  const [{ modes }, { entries }] = await Promise.all([paseo.providers.listModes(provider), paseo.providers.snapshot()]);
+  const defaultId = entries.find((e) => e.provider === provider)?.defaultModeId ?? null;
+  return (modes ?? []).map((m) => ({
+    id: m.id,
+    label: m.label ?? m.id,
+    unattended: (m as { isUnattended?: boolean }).isUnattended === true,
+    isDefault: m.id === defaultId,
+  }));
 }
 
 export async function botMain(paseo: PaseoApi, botId: string) {

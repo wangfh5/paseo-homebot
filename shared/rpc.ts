@@ -48,7 +48,8 @@ export const modelsRpc = defineRpc({
 export const modesRpc = defineRpc({
   name: "providers.modes",
   input: z.object({ provider: z.string() }),
-  output: z.array(z.object({ id: z.string(), label: z.string(), unattended: z.boolean() })),
+  /** `isDefault`: the mode Paseo starts the provider in when none is set. */
+  output: z.array(z.object({ id: z.string(), label: z.string(), unattended: z.boolean(), isDefault: z.boolean().optional() })),
 });
 
 /** The main chat's harness from homebot.json, and what Paseo resolves it to (or why it cannot). */

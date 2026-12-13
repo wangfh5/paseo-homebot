@@ -295,13 +295,17 @@ function BotSchedules({ botId, styles }: { botId: string; styles: Styles }) {
 type ScheduleList = { target: ScheduleHarness | null; targetUnattended: boolean };
 const DEFAULT_MODE = "__default";
 
-/** A provider's modes as a select; Paseo flags the unattended one. Empty for a provider without modes. */
-function ModeSelect({ provider, value, onChange, disabled }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean }) {
+/**
+ * A provider's modes as a select; Paseo flags the unattended one. Empty for a provider without modes. `showDefault`
+ * names the mode an unset value means, as "Default (Full access)".
+ */
+function ModeSelect({ provider, value, onChange, disabled, showDefault }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean; showDefault?: boolean }) {
   const modes = useModes(provider);
   const list = modes.data ?? [];
   if (!list.length && !value) return null;
+  const fallback = showDefault ? list.find((m) => m.isDefault)?.label : undefined;
   const options = [
-    ...(value ? [] : [{ value: DEFAULT_MODE, label: "Default" }]),
+    ...(value ? [] : [{ value: DEFAULT_MODE, label: fallback ? `Default (${fallback})` : "Default" }]),
     ...list.map((m) => ({ value: m.id, label: m.unattended ? `${m.label} (unattended)` : m.label })),
     ...(value && !list.some((m) => m.id === value) ? [{ value, label: value }] : []),
   ];
@@ -818,7 +822,8 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
   const resolvedModel = modelId ? models.data?.find((m) => m.id === modelId) : undefined;
   const thinkingId = data?.resolvedThinking ?? resolvedModel?.defaultThinking ?? null;
   const thinkingText = thinkingId ? (resolvedModel?.thinking.find((t) => t.id === thinkingId)?.label ?? thinkingId) : null;
-  const modeText = data?.resolvedMode ? (modes.data?.find((m) => m.id === data.resolvedMode)?.label ?? data.resolvedMode) : null;
+  // Unset: the provider's default mode, as Thinking shows the model's default level.
+  const modeText = data?.resolvedMode ? (modes.data?.find((m) => m.id === data.resolvedMode)?.label ?? data.resolvedMode) : (modes.data?.find((m) => m.isDefault)?.label ?? null);
   const hint = data ? (data.error ?? [harnessLabel(providers.data, data.provider), modelText, thinkingText, modeText].filter(Boolean).join(" · ")) : "…";
   const openSheet = () => {
     setDraft(null);
@@ -839,12 +844,7 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
       </SettingsCard>
       <Modal title="Main chat harness" icon={<Icon name="Cpu" size={16} color={styles.title.color} />} open={open} onOpenChange={setOpen}>
         <Modal.Content>
-        <Text style={styles.hint}>
-          Slack chats use this harness, mode included; it is also the fallback for workers when no Paseo profile fits. The memory
-          tidy-up uses its provider, model and thinking level. Schedules set to follow take those three but run in the
-          harness's unattended mode, so the mode chosen here does not change them (only on a harness that marks no unattended
-          mode do they use it).
-        </Text>
+        <Text style={styles.hint}>Slack chats and fallback workers use this, mode included; following schedules take the model but run unattended.</Text>
         {current ? (
           <SettingsCard>
             <HarnessPicker
@@ -862,6 +862,7 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
             <ModeSelect
               provider={current.provider}
               value={current.modeId}
+              showDefault
               disabled={save.isPending}
               onChange={(modeId) => {
                 setDraft({ ...current, modeId });
