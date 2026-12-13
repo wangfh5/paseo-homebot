@@ -38,7 +38,7 @@ harness 直接从 home 文件夹读取 bot 的灵魂和技能：`AGENTS.md` 链�
 
 - 需要 Paseo 0.19.1 或更高版本，并在主机上配置所选 provider。对话及记忆整理使用你选择的模型服务，处理的内容可能包括指令、技能、记忆文件和近期对话。`.homebot/tidy.json` 保存调度状态，`.homebot/changes/` 保存变更和快照，`.homebot/schedules.json` 记录每个定时任务 Homebot 上次看到或写入的 harness；`homebot.json` 的 `customSchedules` 列出保留自己 harness 的定时任务。
 - 一个 bot home 只放在一台主机上。它不能放在 Claude Code 的 scratchpad 文件夹下，那里 Claude Code 会忽略 `CLAUDE.md`。
-- 新主对话使用 home 里 `homebot.json` 的 `main.provider`（默认 `claude`；`codex`、`pi`、`antigravity` 也可以）、`main.model`（默认是 Paseo 标为该 provider 默认的模型）、`main.modeId`（Claude 默认 `auto`，其他用 provider 的默认值；没有模式的 provider 会忽略它）和 `main.thinkingOptionId`（思考强度；默认是模型自己的；没有档位的模型会忽略它）。这些 id 必须是 Paseo 列出来的；否则 `/newmain` 会失败并保留当前主对话。worker 和 Slack 对话沿用主对话的 provider、模型、模式和思考强度；夜间整理沿用它的 provider、模型和思考强度。
+- 新主对话使用 home 里 `homebot.json` 的 `main.provider`（默认 `claude`；`codex`、`pi`、`antigravity` 也可以）、`main.model`（默认是 Paseo 标为该 provider 默认的模型）、`main.modeId`（Claude 默认 `auto`，其他用 provider 的默认值；没有模式的 provider 会忽略它）和 `main.thinkingOptionId`（思考强度；默认是模型自己的；没有档位的模型会忽略它）。这些 id 必须是 Paseo 列出来的；否则 `/newmain` 会失败并保留当前主对话。Slack 对话沿用主对话的 provider、模型、模式和思考强度，worker 在没有合适的 Paseo agent profile 时也退回到它们；夜间整理沿用它的 provider、模型和思考强度。
 - 模板在任何修改 `SOUL.md` 前都会询问，并放行 Paseo 的 `create_agent` 和 `list_profiles` 工具；但 Claude Code 只有在文件夹被信任后（用 Claude Code 打开一次）才认这些放行规则，在那之前每个新 worker 都要你批准。不要让 bot 自己批准它的 worker 的权限请求；Paseo 会把这些请求转给 bot 对话。
 - Paseo 会为每次定时任务运行显示自己的"Agent finished"通知，即使是安静的 `NO_REPLY`，所以定时频率宜疏不宜密。
 - 退役 bot 会归档它的工作区和对话；文件夹和 bot 的定时任务都不受影响。

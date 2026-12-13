@@ -840,9 +840,10 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
       <Modal title="Main chat harness" icon={<Icon name="Cpu" size={16} color={styles.title.color} />} open={open} onOpenChange={setOpen}>
         <Modal.Content>
         <Text style={styles.hint}>
-          Workers and Slack chats use the main chat's harness, mode included; the memory tidy-up uses its provider, model and
-          thinking level. Schedules set to follow take those three but run in the harness's unattended mode, so the mode
-          chosen here does not change them (only on a harness that marks no unattended mode do they use it).
+          Slack chats use this harness, mode included; it is also the fallback for workers when no Paseo profile fits. The memory
+          tidy-up uses its provider, model and thinking level. Schedules set to follow take those three but run in the
+          harness's unattended mode, so the mode chosen here does not change them (only on a harness that marks no unattended
+          mode do they use it).
         </Text>
         {current ? (
           <SettingsCard>
