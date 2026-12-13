@@ -28,7 +28,7 @@ Select a bot under **Bots** on the left. In the **Bot** panel on the right, open
 
 The first row, **Profile**, lists this host's Paseo agent profiles (Settings › Host › Agent profiles) and None, each with its icon, name and what it sets ("Claude · Opus 5.5 · Auto mode · Medium"). Picking one fills Model, Thinking and Mode in one go, and **Save** writes those values; the bot keeps no link to the profile, so editing or deleting the profile later changes nothing, and a home copied to a host without that profile still runs. The row shows the profile the three rows exactly match, else None, and follows any edit to them; the Bot panel names the matching profile too. Only a profile's provider, model, mode and thinking level apply: its provider options and system prompt are ignored. Profiles whose provider is not available on this host are left out, and the row is hidden when none is left.
 
-![Paseo workspace with the Bots sidebar, main chat model picker and Bot panel](assets/harness.png)
+![Paseo workspace with the Bots sidebar, the Main chat harness sheet (Profile, Model, Thinking, Mode) and the Bot panel with its Schedules](assets/harness.png)
 
 ## What Homebot adds to memory
 
