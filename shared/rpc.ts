@@ -125,10 +125,35 @@ const scheduleList = z.object({
   target: harness.nullable(),
   /** False when the provider marks no unattended mode, so the target keeps the main chat's mode. */
   targetUnattended: z.boolean(),
+  /** Runs recorded across all the bot's schedules, ended ones included (the panel's History count). */
+  runCount: z.number().optional(),
 });
 
 /** Paseo schedules whose new chats start in the bot home; syncs followed ones with the main harness first. */
 export const botSchedulesRpc = defineRpc({ name: "bot.schedules", input: botRef, output: scheduleList });
+
+const historyRun = z.object({
+  scheduleId: z.string(),
+  agentId: z.string().nullable(),
+  status: z.enum(["running", "succeeded", "failed"]),
+  startedAt: z.string(),
+  endedAt: z.string().nullable(),
+  /** The first non-empty line of the run's output, or of its error when it failed. */
+  summary: z.string().nullable(),
+});
+export type HistoryRun = z.infer<typeof historyRun>;
+
+/** All runs of the bot's schedules, ended ones included, newest first; optionally of one schedule. */
+export const botScheduleRunsRpc = defineRpc({
+  name: "bot.schedule.runs",
+  input: z.object({ botId: z.string(), scheduleId: z.string().nullable(), limit: z.number().int().min(1).max(500) }),
+  output: z.object({
+    runs: z.array(historyRun),
+    total: z.number(),
+    /** Every schedule with runs, for the filter (ended ones too). */
+    schedules: z.array(z.object({ id: z.string(), name: z.string().nullable() })),
+  }),
+});
 
 /** Follow the main chat (writes its harness into the schedule now) or keep the schedule's own harness. */
 export const botScheduleFollowRpc = defineRpc({

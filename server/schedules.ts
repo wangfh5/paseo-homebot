@@ -31,7 +31,7 @@ export interface Schedule {
   nextRunAt: string | null;
   lastRunAt: string | null;
   /** Only in `scheduleInspect` replies. */
-  runs?: { agentId: string | null; status: ScheduleRun["status"]; startedAt: string }[];
+  runs?: { agentId: string | null; status: ScheduleRun["status"]; startedAt: string; endedAt?: string | null; output?: string | null; error?: string | null }[];
 }
 
 type Reply = { schedule?: Schedule | null; error?: string | null };
@@ -301,6 +301,8 @@ export interface ScheduleList {
   target: Harness | null;
   /** The target's mode is the provider's unattended mode (false: the provider marks none, so the main chat's). */
   targetUnattended: boolean;
+  /** Only in lists made for the panel: runs recorded across the bot's schedules. */
+  runCount?: number;
 }
 
 export function reconcile(paseo: PaseoApi, home: string): Promise<ScheduleList> {
@@ -414,14 +416,49 @@ export const RUNS_SHOWN = 5;
 export async function panelList(paseo: PaseoApi, home: string): Promise<ScheduleList> {
   const list = await reconcile(paseo, home);
   const api = await schedules();
+  let runCount = 0;
   const rows = await Promise.all(
     list.rows.map(async (row) => {
-      const reply = await api.scheduleInspect({ id: row.id }).catch(() => null);
-      const runs = [...(reply?.schedule?.runs ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt)).slice(-RUNS_SHOWN);
-      return { ...row, runs: runs.map(({ agentId, status, startedAt }) => ({ agentId: agentId ?? null, status, startedAt })) };
+      const all = await runsOf(api, row.id);
+      runCount += all.length;
+      const runs = all.slice(-RUNS_SHOWN).map(({ agentId, status, startedAt }) => ({ agentId: agentId ?? null, status, startedAt }));
+      return { ...row, runs };
     }),
   );
-  return { ...list, rows };
+  return { ...list, rows, runCount };
+}
+
+/** A schedule's recorded runs, oldest first (none if it cannot be read). */
+async function runsOf(api: ScheduleClient, id: string) {
+  const reply = await api.scheduleInspect({ id }).catch(() => null);
+  return [...(reply?.schedule?.runs ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+const firstLine = (text: string | null | undefined) => text?.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? null;
+
+/** The History modal's list: every run of the bot's schedules (ended ones included), newest first. */
+export async function scheduleRuns(paseo: PaseoApi, botId: string, scheduleId: string | null, limit: number) {
+  const home = await homeOf(paseo, botId);
+  const api = await schedules();
+  const listed = await api.scheduleList();
+  if (listed.error) throw new Error(listed.error);
+  const mine = listed.schedules.filter((s) => isMine(s, home));
+  const perSchedule = await Promise.all(mine.map(async (s) => ({ s, runs: await runsOf(api, s.id) })));
+  const withRuns = perSchedule.filter((x) => x.runs.length);
+  const all = withRuns
+    .filter((x) => !scheduleId || x.s.id === scheduleId)
+    .flatMap(({ s, runs }) =>
+      runs.map((r) => ({
+        scheduleId: s.id,
+        agentId: r.agentId ?? null,
+        status: r.status,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt ?? null,
+        summary: firstLine(r.status === "failed" ? (r.error ?? r.output) : r.output),
+      })),
+    )
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return { runs: all.slice(0, limit), total: all.length, schedules: withRuns.map(({ s }) => ({ id: s.id, name: s.name })) };
 }
 
 export async function botSchedules(paseo: PaseoApi, botId: string) {

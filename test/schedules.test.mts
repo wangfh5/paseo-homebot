@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { MODE_POLICY, botSchedules, decide, scheduleAction, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
+const { MODE_POLICY, botSchedules, decide, scheduleAction, scheduleRuns, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
   "../server/schedules.ts"
 );
 type Harness = import("../server/schedules.ts").Harness;
@@ -350,4 +350,30 @@ test("Run now answers once the run has started, and still reports a refusal", as
   const { rows } = await scheduleAction(paseo, "b1", "s1", "run");
   assert.deepEqual(rows.find((r) => r.id === "s1")!.runs!.map((r) => r.status), ["running"]);
   await assert.rejects(scheduleAction(paseo, "b1", "s2", "run"), /busy/);
+});
+
+test("History lists every run of the bot's schedules, ended ones included, newest first, filtered and paged", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  const r = (agentId: string, day: number, status: "running" | "succeeded" | "failed", extra: Record<string, string | null> = {}) => ({
+    agentId,
+    status,
+    startedAt: `2026-12-0${day}T08:00:00.000Z`,
+    endedAt: status === "running" ? null : `2026-12-0${day}T08:13:00.000Z`,
+    ...extra,
+  });
+  fakeDaemon([
+    { ...sched("daily", home, {}), runs: [r("d1", 1, "succeeded", { output: "\n\nNO_REPLY" }), r("d3", 3, "failed", { output: "partial", error: "Boom\nstack" }), r("d5", 5, "running")] },
+    { ...sched("once", home, {}), status: "completed" as const, runs: [r("o2", 2, "succeeded", { output: "Checked.\nDetails" })] },
+    sched("quiet", home, {}),
+    { ...sched("elsewhere", "/elsewhere", {}), runs: [r("x4", 4, "succeeded")] },
+  ]);
+  const all = await scheduleRuns(paseo, "b1", null, 3);
+  assert.deepEqual(all.runs.map((x) => x.agentId), ["d5", "d3", "o2"]);
+  assert.equal(all.total, 4);
+  assert.deepEqual(all.schedules.map((s) => s.id), ["daily", "once"]);
+  assert.deepEqual(all.runs.map((x) => x.summary), [null, "Boom", "Checked."]);
+  const once = await scheduleRuns(paseo, "b1", "once", 20);
+  assert.deepEqual([once.runs.map((x) => x.agentId), once.total], [["o2"], 1]);
+  assert.equal((await botSchedules(paseo, "b1")).runCount, 4);
 });

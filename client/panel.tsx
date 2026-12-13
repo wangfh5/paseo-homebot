@@ -39,6 +39,7 @@ import {
   type ScheduleRow,
   type ScheduleRun,
   botScheduleActionRpc,
+  botScheduleRunsRpc,
   botScheduleFollowRpc,
   botScheduleHarnessRpc,
   botSchedulesRpc,
@@ -193,25 +194,36 @@ const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
   owner: "Set here.",
 };
 
-/**
- * A run as a small dot: green ok, red failed, grey running. Tapping it opens the run's chat; a finished run's chat is
- * archived, which Paseo shows with its own Unarchive button (it has no read-only view of an archived chat).
- */
-function RunDot({ run, open, styles }: { run: ScheduleRun; open?: (agentId: string) => void; styles: Styles }) {
-  const c = styles.colors;
-  const color = run.status === "succeeded" ? c.statusSuccess : run.status === "failed" ? c.statusDanger : c.foregroundMuted;
-  const label = `${run.status === "succeeded" ? "Ran" : run.status === "failed" ? "Failed" : "Running"} ${ago(run.startedAt)}`;
-  const agentId = run.agentId;
+const RESULT = { succeeded: "ok", failed: "failed", running: "running" } as const;
+
+/** "Dec 12, 23:00". */
+const when = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** "36s", "13m", "1h 5m". */
+function duration(from: string, to: string) {
+  const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function runColor(c: Styles["colors"], status: ScheduleRun["status"]) {
+  return status === "succeeded" ? c.statusSuccess : status === "failed" ? c.statusDanger : c.foregroundMuted;
+}
+
+/** A run as a small dot, display only: hovering or long-pressing shows its date and result next to the dots. */
+function RunDot({ run, onPeek, styles }: { run: ScheduleRun; onPeek: (run: ScheduleRun | null) => void; styles: Styles }) {
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={!agentId || !open}
-      onPress={() => agentId && open?.(agentId)}
-      hitSlop={6}
+      accessibilityLabel={`${when(run.startedAt)} · ${RESULT[run.status]}`}
+      onHoverIn={() => onPeek(run)}
+      onHoverOut={() => onPeek(null)}
+      onLongPress={() => onPeek(run)}
+      onPressOut={() => onPeek(null)}
+      hitSlop={4}
       style={{ padding: 2 }}
     >
-      <Dot color={color} />
+      <Dot color={runColor(styles.colors, run.status)} />
     </Pressable>
   );
 }
@@ -236,26 +248,25 @@ function RowIcon({ icon, label, onPress, disabled, styles, text }: { icon: strin
 /** "Daily 08:00 · next in 21h", "Daily 08:00 · paused". */
 function whenText(row: ScheduleRow) {
   const cadence = row.cadence.replace(/ at (?=\d)/, " ");
-  if (row.status === "completed") return `${cadence} · ended`;
   if (row.status === "paused") return `${cadence} · paused`;
   return [cadence, row.nextRunAt ? `next ${until(row.nextRunAt)}` : null].filter(Boolean).join(" · ");
 }
 
 /**
- * One schedule: provider icon, name (a Custom tag when it keeps its own harness), when it runs, its latest runs as
- * dots, then pause/resume and Run now. Tapping the row opens its harness sheet.
+ * One schedule: provider icon, name, when it runs, its latest runs as dots (oldest left, newest right) with a Custom
+ * tag when it keeps its own harness, then pause/resume and Run now. Tapping the row opens its harness sheet.
  */
-function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string; row: ScheduleRow; onPress: () => void; open?: (id: string) => void; styles: Styles }) {
+function ScheduleRowItem({ botId, row, onPress, styles }: { botId: string; row: ScheduleRow; onPress: () => void; styles: Styles }) {
   const queryClient = useQueryClient();
   const action = useMutation({ mutationFn: useRpc(botScheduleActionRpc), onSuccess: (data) => queryClient.setQueryData(schedulesKey(botId), data) });
   const [confirmRun, setConfirmRun] = useState(false);
+  const [peek, setPeek] = useState<ScheduleRun | null>(null);
   useEffect(() => {
     if (!confirmRun) return;
     const timer = setTimeout(() => setConfirmRun(false), 5000);
     return () => clearTimeout(timer);
   }, [confirmRun]);
   const active = row.status === "active";
-  const ended = row.status === "completed";
   const tag = row.pending ? "Waiting" : row.follow ? null : "Custom";
   const run = () => (confirmRun ? action.mutate({ botId, scheduleId: row.id, action: "run" }, { onSettled: () => setConfirmRun(false) }) : setConfirmRun(true));
   return (
@@ -273,57 +284,154 @@ function ScheduleRowItem({ botId, row, onPress, open, styles }: { botId: string;
             {row.runs?.length ? (
               <View style={[styles.trailing, { gap: 0, marginLeft: -2 }]}>
                 {row.runs.map((r) => (
-                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} open={open} styles={styles} />
+                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} onPeek={setPeek} styles={styles} />
                 ))}
               </View>
             ) : null}
-            {tag ? <Text style={styles.tag}>{tag}</Text> : null}
+            {peek ? (
+              <Text numberOfLines={1} style={[styles.hint, { flexShrink: 1 }]}>{`${when(peek.startedAt)} · ${RESULT[peek.status]}`}</Text>
+            ) : tag ? (
+              <Text style={styles.tag}>{tag}</Text>
+            ) : null}
           </View>
         ) : null}
         {action.error ? <Text style={styles.error}>{String(action.error.message ?? action.error)}</Text> : null}
       </View>
-      {ended ? null : (
-        <View style={styles.trailing}>
-          {confirmRun ? null : (
-            <RowIcon
-              icon={active ? "Pause" : "Play"}
-              label={active ? "Pause" : "Resume"}
-              disabled={action.isPending}
-              onPress={() => action.mutate({ botId, scheduleId: row.id, action: active ? "pause" : "resume" })}
-              styles={styles}
-            />
-          )}
-          <RowIcon icon="RotateCw" label={confirmRun ? "Confirm run now" : "Run now"} text={confirmRun ? "Run now?" : undefined} disabled={action.isPending} onPress={run} styles={styles} />
-        </View>
-      )}
+      <View style={styles.trailing}>
+        {confirmRun ? null : (
+          <RowIcon
+            icon={active ? "Pause" : "Play"}
+            label={active ? "Pause" : "Resume"}
+            disabled={action.isPending}
+            onPress={() => action.mutate({ botId, scheduleId: row.id, action: active ? "pause" : "resume" })}
+            styles={styles}
+          />
+        )}
+        <RowIcon icon="RotateCw" label={confirmRun ? "Confirm run now" : "Run now"} text={confirmRun ? "Run now?" : undefined} disabled={action.isPending} onPress={run} styles={styles} />
+      </View>
     </Pressable>
   );
 }
 
-/** Active first by next run, then paused; ended (finished one-off) schedules go under "Ended". */
+/** Active first by next run, then paused. */
 function sortRows(rows: ScheduleRow[]) {
   const key = (r: ScheduleRow) => (r.status === "active" ? (r.nextRunAt ? Date.parse(r.nextRunAt) : Number.MAX_SAFE_INTEGER - 1) : Number.MAX_SAFE_INTEGER);
   return [...rows].sort((a, b) => key(a) - key(b));
 }
 
+const HISTORY_PAGE = 20;
+
+/** A small selectable chip. */
+function Chip({ label, selected, onPress, styles }: { label: string; selected: boolean; onPress: () => void; styles: Styles }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.pill, selected && { backgroundColor: styles.selected }]}>
+      <Text numberOfLines={1} style={[styles.hint, selected && { color: styles.title.color }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * Every run of the bot's schedules, ended one-off schedules included, newest first, 20 at a time. Tapping a run
+ * opens its chat; Paseo shows a finished run's archived chat with its own Unarchive button.
+ */
+function RunHistory({ botId, open, onOpenChange, openChat, styles }: { botId: string; open: boolean; onOpenChange: (open: boolean) => void; openChat?: (agentId: string) => void; styles: Styles }) {
+  const runsRpc = useRpc(botScheduleRunsRpc);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [limit, setLimit] = useState(HISTORY_PAGE);
+  const query = useQuery({
+    queryKey: ["homebot.schedule.runs", botId, filter, limit],
+    queryFn: () => runsRpc({ botId, scheduleId: filter, limit }),
+    enabled: open,
+    placeholderData: (prev) => prev,
+  });
+  const data = query.data;
+  const names = new Map((data?.schedules ?? []).map((s) => [s.id, s.name ?? s.id]));
+  const choose = (id: string | null) => {
+    setFilter(id);
+    setLimit(HISTORY_PAGE);
+  };
+  return (
+    <Modal
+      title="Schedule history"
+      icon={<Icon name="History" size={16} color={styles.title.color} />}
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) choose(null);
+      }}
+    >
+      <Modal.Content>
+        {(data?.schedules.length ?? 0) > 1 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+            <Chip label="All" selected={filter === null} onPress={() => choose(null)} styles={styles} />
+            {data!.schedules.map((s) => (
+              <Chip key={s.id} label={s.name ?? s.id} selected={filter === s.id} onPress={() => choose(s.id)} styles={styles} />
+            ))}
+          </View>
+        ) : null}
+        {query.error ? <Text style={styles.error}>{String(query.error.message ?? query.error)}</Text> : null}
+        {query.isLoading && !data ? <Text style={styles.hint}>Loading runs…</Text> : null}
+        {data && !data.runs.length ? <Text style={styles.hint}>No runs yet.</Text> : null}
+        {data?.runs.length ? (
+          <SettingsCard>
+            {data.runs.map((r) => {
+              const agentId = r.agentId;
+              const hint = [when(r.startedAt), RESULT[r.status], r.endedAt ? duration(r.startedAt, r.endedAt) : null].filter(Boolean).join(" · ");
+              return (
+                <LinkRow
+                  key={`${r.scheduleId}:${r.startedAt}`}
+                  title={names.get(r.scheduleId) ?? r.scheduleId}
+                  hint={r.summary ? `${hint}\n${r.summary}` : hint}
+                  lead={<Dot color={runColor(styles.colors, r.status)} />}
+                  error={r.status === "failed"}
+                  onPress={
+                    agentId && openChat
+                      ? () => {
+                          onOpenChange(false);
+                          openChat(agentId);
+                        }
+                      : undefined
+                  }
+                  styles={styles}
+                />
+              );
+            })}
+          </SettingsCard>
+        ) : null}
+        {data && data.runs.length < data.total ? (
+          <Pressable accessibilityRole="button" disabled={query.isFetching} onPress={() => setLimit(limit + HISTORY_PAGE)} style={[styles.pill, { alignSelf: "center", marginTop: 8 }]}>
+            <Text style={styles.hint}>{query.isFetching ? "Loading…" : `Show more (${data.total - data.runs.length})`}</Text>
+          </Pressable>
+        ) : null}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 /**
  * The bot's Paseo schedules (new chats started in the bot home), with their latest runs. Each follows the main
- * chat's harness, which Homebot writes into the schedule, or keeps its own, edited in the row's sheet.
+ * chat's harness, which Homebot writes into the schedule, or keeps its own, edited in the row's sheet. Ended one-off
+ * schedules show only in History.
  */
 function BotSchedules({ botId, styles, open }: { botId: string; styles: Styles; open?: (id: string) => void }) {
   const list = useRpc(botSchedulesRpc);
   const query = useQuery({ queryKey: schedulesKey(botId), queryFn: () => list({ botId }), refetchInterval: 30_000 });
   const [openId, setOpenId] = useState<string | null>(null);
-  const [showEnded, setShowEnded] = useState(false);
-  const rows = query.data?.rows ?? [];
-  const live = sortRows(rows.filter((r) => r.status !== "completed"));
-  const ended = rows.filter((r) => r.status === "completed");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const rows = sortRows((query.data?.rows ?? []).filter((r) => r.status !== "completed"));
   const row = rows.find((r) => r.id === openId);
-  const item = (r: ScheduleRow) => <ScheduleRowItem key={r.id} botId={botId} row={r} onPress={() => setOpenId(r.id)} open={open} styles={styles} />;
+  const runCount = query.data?.runCount ?? 0;
   return (
-    <SettingsSection title="Schedules">
+    <SettingsSection
+      title="Schedules"
+      trailing={runCount ? <HeaderAction icon="History" label={`History (${runCount})`} onPress={() => setHistoryOpen(true)} styles={styles} /> : null}
+    >
       <SettingsCard>
-        {live.map(item)}
+        {rows.map((r) => (
+          <ScheduleRowItem key={r.id} botId={botId} row={r} onPress={() => setOpenId(r.id)} styles={styles} />
+        ))}
         {!rows.length ? (
           <View style={styles.stack}>
             <Text style={query.error ? styles.error : styles.hint}>
@@ -331,16 +439,10 @@ function BotSchedules({ botId, styles, open }: { botId: string; styles: Styles; 
             </Text>
           </View>
         ) : null}
-        {ended.length ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Ended (${ended.length})`} onPress={() => setShowEnded(!showEnded)} style={[styles.row, { paddingVertical: 8 }]}>
-            <Icon name={showEnded ? "ChevronDown" : "ChevronRight"} size={14} color={styles.muted} />
-            <Text style={styles.hint}>{`Ended (${ended.length})`}</Text>
-          </Pressable>
-        ) : null}
-        {showEnded ? ended.map(item) : null}
       </SettingsCard>
       {query.data?.mainError && rows.length ? <Text style={[styles.error, { marginTop: 8 }]}>Main chat harness: {query.data.mainError}</Text> : null}
       {row && query.data ? <ScheduleSheet botId={botId} row={row} list={query.data} onClose={() => setOpenId(null)} styles={styles} /> : null}
+      <RunHistory botId={botId} open={historyOpen} onOpenChange={setHistoryOpen} openChat={open} styles={styles} />
     </SettingsSection>
   );
 }
