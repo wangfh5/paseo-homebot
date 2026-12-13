@@ -56,7 +56,7 @@ import {
 import { type HarnessDraft, draftOf, planScheduleSave, profileOf } from "../shared/schedule-edit";
 import { homebotPrefs } from "../shared/settings";
 import { harnessLabel, useHarnesses, useHarnessRows, useProfiles } from "./harness";
-import { ProfileIcon } from "./profile-icon";
+import { ProfileIcon, useProfileRow } from "./profile";
 import { DEFAULT_MODE, modeOptions } from "./mode-options";
 import { ConfirmNewMain, showChat } from "./new-main";
 
@@ -466,8 +466,7 @@ function useModeRow(provider: string, value: string | null, onChange: (modeId: s
 
 /**
  * The harness form both sheets share: Model, Thinking and Mode as equal rows of one card, divided like any settings
- * card, after an optional first row (the schedule sheet's Follow switch). The Model menu also offers this host's
- * agent profiles; picking one replaces the whole draft.
+ * card, after an optional first row (the schedule sheet's Follow switch) and the Profile row (see `useProfileRow`).
  */
 function HarnessForm({
   first,
@@ -486,20 +485,13 @@ function HarnessForm({
   disabled?: boolean;
   styles: Styles;
 }) {
-  const rows = useHarnessRows({
-    provider: value.provider,
-    model: value.model,
-    thinking: value.thinking,
-    modeId: value.modeId,
-    onChange: onHarness,
-    onProfile,
-    disabled,
-    colors: styles.colors,
-  });
+  const profile = useProfileRow({ value, onPick: onProfile, disabled, colors: styles.colors });
+  const rows = useHarnessRows({ provider: value.provider, model: value.model, thinking: value.thinking, onChange: onHarness, disabled, colors: styles.colors });
   const mode = useModeRow(value.provider, value.modeId, onMode, disabled);
   return (
     <SettingsCard>
       {first}
+      {profile}
       {rows}
       {mode}
     </SettingsCard>

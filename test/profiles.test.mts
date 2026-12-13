@@ -38,7 +38,7 @@ function daemon() {
       }),
       listModels: async (provider: string) =>
         provider === "claude"
-          ? { models: [{ id: "claude-opus-5-5", label: "Opus 5.5", isDefault: true, thinkingOptions: [{ id: "medium", label: "Medium" }] }] }
+          ? { models: [{ id: "claude-opus-5-5", label: "Opus 5.5", isDefault: true, thinkingOptions: [{ id: "medium", label: "medium" }] }] }
           : { models: [], error: "codex is down" },
       listModes: async (provider: string) => ({ modes: provider === "claude" ? [{ id: "default", label: "Default" }, { id: "auto", label: "Auto mode" }] : [] }),
     },
@@ -51,8 +51,8 @@ test("profiles come from Paseo's config, only for available providers, summarise
     list.map((p) => [p.name, p.summary]),
     [
       ["Opus", "Claude · Opus 5.5 · Auto mode · Medium"],
-      // A provider whose models fail to list still shows, with ids for labels.
-      ["Astra", "Codex · gpt-6.3-astra · full-access · medium"],
+      // A provider whose models fail to list still shows, its raw ids capitalised; so is a label that only repeats its id.
+      ["Astra", "Codex · Gpt-6.3-astra · Full-access · Medium"],
       ["Plain", "Claude"],
     ],
   );
@@ -65,7 +65,7 @@ test("profiles come from Paseo's config, only for available providers, summarise
     model: "gpt-6.3-astra",
     thinking: "medium",
     modeId: "full-access",
-    summary: "Codex · gpt-6.3-astra · full-access · medium",
+    summary: "Codex · Gpt-6.3-astra · Full-access · Medium",
   });
   assert.equal(list[2].model, null);
 });
