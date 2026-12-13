@@ -314,15 +314,18 @@ export async function listProviders(paseo: PaseoApi) {
   return entries.filter((e) => e.enabled !== false && (e.status === "ready" || e.status === "loading")).map((e) => ({ id: e.provider, label: e.label ?? e.provider }));
 }
 
+/** Paseo's label, or the raw id capitalised when Paseo gives none or just repeats the id ("medium" → "Medium"). */
+export const labelOf = (label: string | undefined | null, id: string) => (label && label !== id ? label : id.charAt(0).toUpperCase() + id.slice(1));
+
 export async function listProviderModels(paseo: PaseoApi, provider: string) {
   const { models, error } = await paseo.providers.listModels(provider);
   if (!models?.length) throw new Error(error || `No ${provider} model on this host`);
   return models.map((m) => ({
     id: m.id,
-    label: m.label ?? m.id,
+    label: labelOf(m.label, m.id),
     isDefault: !!m.isDefault,
     legacy: !!m.legacy,
-    thinking: (m.thinkingOptions ?? []).map((t) => ({ id: t.id, label: t.label ?? t.id })),
+    thinking: (m.thinkingOptions ?? []).map((t) => ({ id: t.id, label: labelOf(t.label, t.id) })),
     defaultThinking: m.defaultThinkingOptionId ?? m.thinkingOptions?.find((t) => t.isDefault)?.id ?? null,
   }));
 }
@@ -336,10 +339,46 @@ export async function listProviderModes(paseo: PaseoApi, provider: string) {
   const defaultId = entries.find((e) => e.provider === provider)?.defaultModeId ?? null;
   return (modes ?? []).map((m) => ({
     id: m.id,
-    label: m.label ?? m.id,
+    label: labelOf(m.label, m.id),
     unattended: (m as { isUnattended?: boolean }).isUnattended === true,
     isDefault: m.id === defaultId,
   }));
+}
+
+/**
+ * This host's agent profiles whose provider is available, each with Paseo's labels joined into a summary. Only
+ * provider, model, mode and thinking are used: a profile's options and system prompt do not apply to a bot.
+ */
+export async function listProfiles(paseo: PaseoApi) {
+  const [{ config }, providers] = await Promise.all([paseo.config.get(), listProviders(paseo)]);
+  const profiles = (config.agentProfiles ?? []).filter((p) => providers.some((x) => x.id === p.provider));
+  const ids = [...new Set(profiles.map((p) => p.provider))];
+  // Labels are cosmetic: a provider whose models or modes fail to list falls back to ids.
+  const [models, modes] = await Promise.all([
+    Promise.all(ids.map((id) => listProviderModels(paseo, id).catch(() => []))),
+    Promise.all(ids.map((id) => listProviderModes(paseo, id).catch(() => []))),
+  ]);
+  return profiles.map((p) => {
+    const i = ids.indexOf(p.provider);
+    const model = p.model ? models[i].find((m) => m.id === p.model) : undefined;
+    const summary = [
+      providers.find((x) => x.id === p.provider)?.label ?? p.provider,
+      p.model ? (model?.label ?? labelOf(null, p.model)) : null,
+      p.modeId ? (modes[i].find((m) => m.id === p.modeId)?.label ?? labelOf(null, p.modeId)) : null,
+      p.thinkingOptionId ? (model?.thinking.find((t) => t.id === p.thinkingOptionId)?.label ?? labelOf(null, p.thinkingOptionId)) : null,
+    ];
+    return {
+      id: p.id,
+      name: p.name,
+      icon: p.icon ?? null,
+      color: p.color ?? null,
+      provider: p.provider,
+      model: p.model ?? null,
+      thinking: p.thinkingOptionId ?? null,
+      modeId: p.modeId ?? null,
+      summary: summary.filter(Boolean).join(" · "),
+    };
+  });
 }
 
 export async function botMain(paseo: PaseoApi, botId: string) {

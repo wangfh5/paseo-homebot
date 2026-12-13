@@ -4,11 +4,13 @@ import { Icon, ProviderIcon, ScrollView, SettingsRow, SettingsSelect, TextInput 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { modelsRpc, providersRpc } from "../shared/rpc";
+import { modelsRpc, profilesRpc, providersRpc } from "../shared/rpc";
 
 const DEFAULT = "__default";
 /** Below this width the picker drills down (harnesses, then one harness's models) instead of two columns. */
 const TWO_COLUMNS = 400;
+/** A settings row's inset (Paseo's rows pad 16): an open menu keeps it on the sides and below, matching the row's own padding above. */
+const ROW_INSET = 16;
 
 type Colors = PluginSurfaceProps["theme"]["colors"];
 type Model = { id: string; label: string; isDefault: boolean; legacy: boolean; thinking: { id: string; label: string }[]; defaultThinking: string | null };
@@ -24,6 +26,23 @@ export function useHarnesses(provider: string) {
   const models = useQuery({ queryKey: modelsKey(provider), queryFn: () => listModels({ provider }), staleTime: 60_000, retry: false });
   return { providers, models };
 }
+
+/** This host's agent profiles, for the harness form's Profile row. */
+export function useProfiles() {
+  const list = useRpc(profilesRpc);
+  return useQuery({ queryKey: ["homebot.profiles"], queryFn: () => list({}), staleTime: 60_000, retry: false });
+}
+
+/** The frame of a menu opened inside its settings row (Model, Profile): one card child, so no divider sits above it. */
+export const inlineMenuStyle = (colors: Colors) => ({
+  marginHorizontal: ROW_INSET,
+  marginBottom: ROW_INSET,
+  borderWidth: 1,
+  borderColor: colors.border,
+  borderRadius: 10,
+  backgroundColor: colors.surface1,
+  overflow: "hidden" as const,
+});
 
 export function harnessLabel(providers: readonly { id: string; label: string }[] | undefined, provider: string) {
   return providers?.find((p) => p.id === provider)?.label ?? provider;
@@ -51,7 +70,7 @@ type HarnessPickerProps = {
   colors: Colors;
 };
 
-/** The picker's rows (Model, its open menu, Thinking) as separate children, so a SettingsCard puts a divider between each. */
+/** The picker's rows (Model with its open menu, then Thinking) as separate children, so a SettingsCard divides them. */
 export function useHarnessRows({ provider, model, thinking, onChange, disabled, colors }: HarnessPickerProps) {
   const { providers, models } = useHarnesses(provider);
   const [open, setOpen] = useState(false);
@@ -72,7 +91,8 @@ export function useHarnessRows({ provider, model, thinking, onChange, disabled, 
   };
 
   return [
-    <SettingsRow key="model" label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
+    <View key="model">
+    <SettingsRow label="Model" error={errorText(providers.error) ?? errorText(models.error)}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Model: ${triggerLabel}`}
@@ -86,8 +106,9 @@ export function useHarnessRows({ provider, model, thinking, onChange, disabled, 
         </Text>
         <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={colors.foregroundMuted} />
       </Pressable>
-    </SettingsRow>,
-    open ? <ModelMenu key="menu" provider={provider} model={chosen?.id ?? null} providers={providers.data ?? []} onPick={pick} colors={colors} /> : null,
+    </SettingsRow>
+    {open ? <ModelMenu provider={provider} model={chosen?.id ?? null} providers={providers.data ?? []} onPick={pick} colors={colors} /> : null}
+    </View>,
     levels.length > 0 || thinking ? (
       <SettingsSelect
         key="thinking"
@@ -212,7 +233,7 @@ function ModelMenu({
   return (
     <View
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      style={{ marginHorizontal: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surface1, overflow: "hidden" }}
+      style={inlineMenuStyle(colors)}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <Icon name="Search" size={14} color={colors.foregroundMuted} />

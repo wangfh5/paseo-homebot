@@ -53,9 +53,10 @@ import {
   tidyStatusRpc,
   tidyUndoRpc,
 } from "../shared/rpc";
-import { type HarnessDraft, draftOf, planScheduleSave } from "../shared/schedule-edit";
+import { type HarnessDraft, draftOf, planScheduleSave, profileOf } from "../shared/schedule-edit";
 import { homebotPrefs } from "../shared/settings";
-import { harnessLabel, useHarnesses, useHarnessRows } from "./harness";
+import { harnessLabel, useHarnesses, useHarnessRows, useProfiles } from "./harness";
+import { ProfileIcon, useProfileRow } from "./profile";
 import { DEFAULT_MODE, modeOptions } from "./mode-options";
 import { ConfirmNewMain, showChat } from "./new-main";
 
@@ -465,13 +466,14 @@ function useModeRow(provider: string, value: string | null, onChange: (modeId: s
 
 /**
  * The harness form both sheets share: Model, Thinking and Mode as equal rows of one card, divided like any settings
- * card, after an optional first row (the schedule sheet's Follow switch).
+ * card, after an optional first row (the schedule sheet's Follow switch) and the Profile row (see `useProfileRow`).
  */
 function HarnessForm({
   first,
   value,
   onHarness,
   onMode,
+  onProfile,
   disabled,
   styles,
 }: {
@@ -479,14 +481,17 @@ function HarnessForm({
   value: HarnessDraft;
   onHarness: (provider: string, model: string | null, thinking: string | null) => void;
   onMode: (modeId: string | null) => void;
+  onProfile: (draft: HarnessDraft) => void;
   disabled?: boolean;
   styles: Styles;
 }) {
+  const profile = useProfileRow({ value, onPick: onProfile, disabled, colors: styles.colors });
   const rows = useHarnessRows({ provider: value.provider, model: value.model, thinking: value.thinking, onChange: onHarness, disabled, colors: styles.colors });
   const mode = useModeRow(value.provider, value.modeId, onMode, disabled);
   return (
     <SettingsCard>
       {first}
+      {profile}
       {rows}
       {mode}
     </SettingsCard>
@@ -552,6 +557,7 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
           disabled={busy || following}
           onHarness={(provider, model, thinking) => setEdit({ follow: false, draft: { provider, model, thinking, modeId: provider === draft.provider ? draft.modeId : null } })}
           onMode={(modeId) => setEdit({ follow: false, draft: { ...draft, modeId } })}
+          onProfile={(next) => setEdit({ follow: false, draft: next })}
           styles={styles}
         />
         <SheetFooter error={error} label={busy ? "Saving…" : "Save"} disabled={plan.kind === "none" || busy} onPress={save} styles={styles} />
@@ -980,7 +986,11 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
   const thinkingText = thinkingId ? (resolvedModel?.thinking.find((t) => t.id === thinkingId)?.label ?? thinkingId) : null;
   // Unset: the provider's default mode, as Thinking shows the model's default level.
   const modeText = data?.resolvedMode ? (modes.data?.find((m) => m.id === data.resolvedMode)?.label ?? data.resolvedMode) : (modes.data?.find((m) => m.isDefault)?.label ?? null);
-  const hint = data ? (data.error ?? [harnessLabel(providers.data, data.provider), modelText, thinkingText, modeText].filter(Boolean).join(" · ")) : "…";
+  // Saved fields that exactly equal a profile read as that profile, as in the sheet's Model row.
+  const profiles = useProfiles();
+  const profile = data ? profileOf(profiles.data, data) : undefined;
+  const fields = data ? [harnessLabel(providers.data, data.provider), modelText, thinkingText, modeText].filter(Boolean).join(" · ") : "…";
+  const hint = data?.error ?? profile?.name ?? fields;
   const openSheet = () => {
     setDraft(null);
     setSaved(false);
@@ -993,7 +1003,7 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
         <LinkRow
           title="Main chat harness"
           hint={hint}
-          lead={data ? <ProviderIcon provider={data.provider} size={16} color={styles.colors.foreground} /> : undefined}
+          lead={profile ? <ProfileIcon profile={profile} size={16} colors={styles.colors} /> : data ? <ProviderIcon provider={data.provider} size={16} color={styles.colors.foreground} /> : undefined}
           onPress={openSheet}
           styles={styles}
         />
@@ -1012,6 +1022,10 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
             }}
             onMode={(modeId) => {
               setDraft({ ...current, modeId });
+              setSaved(false);
+            }}
+            onProfile={(next) => {
+              setDraft(next);
               setSaved(false);
             }}
             styles={styles}

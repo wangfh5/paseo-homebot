@@ -26,6 +26,8 @@ Paseo compiles the TypeScript itself: no build step and no runtime npm dependenc
 
 Select a bot under **Bots** on the left. In the **Bot** panel on the right, open **Main chat harness** to choose a model, thinking level and mode for the next main chat.
 
+The first row, **Profile**, lists this host's Paseo agent profiles (Settings › Host › Agent profiles) and None, each with its icon, name and what it sets ("Claude · Opus 5.5 · Auto mode · Medium"). Picking one fills Model, Thinking and Mode in one go, and **Save** writes those values; the bot keeps no link to the profile, so editing or deleting the profile later changes nothing, and a home copied to a host without that profile still runs. The row shows the profile the three rows exactly match, else None, and follows any edit to them; the Bot panel names the matching profile too. Only a profile's provider, model, mode and thinking level apply: its provider options and system prompt are ignored. Profiles whose provider is not available on this host are left out, and the row is hidden when none is left.
+
 ![Paseo workspace with the Bots sidebar, main chat model picker and Bot panel](assets/harness.png)
 
 ## What Homebot adds to memory
@@ -76,7 +78,7 @@ flowchart LR
 | `server/hooks.ts` | create, open, create-after and archive hooks, all wrapped by `safe()`; the rules note |
 | `shared/rpc.ts` | RPC contracts and the `metadata.homebot` shape |
 | `shared/icon.ts` | the `icon.svg` generator (4 glyphs × 6 gradients), shared by the form preview and the seeding |
-| `index.client.tsx`, `client/` | Bots sidebar section and its open-chat screen, Bot panel, Command Center items, `/newmain`, the New bot / Adopt form screen, the harness and model picker |
+| `index.client.tsx`, `client/` | Bots sidebar section and its open-chat screen, Bot panel, Command Center items, `/newmain`, the New bot / Adopt form screen, the harness and model picker, the Profile row |
 
 A bot home:
 
@@ -107,7 +109,7 @@ paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claud
 The **Schedules** section of the Bot panel shows one row per schedule: provider icon, name, cadence and next run ("Daily 08:00 · next in 21h"), its last five runs as dots, newest on the right (green done, red failed, grey running; hover or long-press one for its date and result), and buttons to pause (‖) or resume (▷) and to run now (↻, asks once more before it starts). **History (n)** in the section header lists every run, newest first, 20 at a time: schedule, time, result, duration and the first line of the reply, with chips to show one schedule. Runs belong to their schedule by id, so a renamed schedule keeps its history and a deleted one takes its runs with it. A finished one-off schedule leaves the list and lives on in History. Tapping a run there opens its chat; the chat was archived when the run ended, and Paseo has no read-only view of an archived chat, so it shows Paseo's page for it, whose **Unarchive** shows the conversation. Tapping a row opens its harness sheet. Each schedule either **follows the main chat** or keeps a **Custom** harness, marked by a small Custom tag:
 
 - **Follow main chat** (the default for a schedule set up like the main chat): Homebot writes the main chat's provider, model and thinking level into the stored Paseo schedule, with the provider's unattended mode (the one Paseo flags `isUnattended`: Claude's Bypass, Codex's and Antigravity's Full access; the main chat's mode for a provider that flags none). It does so when you save **Main chat harness**, at plugin start, every 10 minutes and whenever the panel loads the list, so Paseo's own schedule page always shows what will run.
-- **Custom**: the schedule keeps its own harness. In a schedule's sheet, the **Follow main chat** switch sits above the model picker, thinking level and Mode select. While it is on they are greyed out and show the follow target; turned off they become editable, starting from what they showed. Nothing is written until **Save**, which covers both the switch and the pickers; closing the sheet discards unsaved changes. Saving with the switch off and unchanged pickers only stops following, and writes nothing to Paseo.
+- **Custom**: the schedule keeps its own harness. In a schedule's sheet, the **Follow main chat** switch sits above the model picker, thinking level and Mode select. While it is on they are greyed out and show the follow target; turned off they become editable, starting from what they showed, with the same Profile row as **Main chat harness** above them. Nothing is written until **Save**, which covers both the switch and the pickers; closing the sheet discards unsaved changes. Saving with the switch off and unchanged pickers only stops following, and writes nothing to Paseo.
 - A followed schedule edited elsewhere (Paseo's schedule page, the CLI, a chat with Paseo's tools) no longer matches what Homebot last wrote; it turns Custom and is never overwritten.
 - A schedule Homebot sees for the first time follows only if it already runs as a followed one would (an unset model or thinking level counts as the default Paseo lists); otherwise it starts Custom. So turning this on changes no schedule.
 

@@ -52,6 +52,25 @@ export const modesRpc = defineRpc({
   output: z.array(z.object({ id: z.string(), label: z.string(), unattended: z.boolean(), isDefault: z.boolean().optional() })),
 });
 
+/** This host's agent profiles (Paseo's `daemon.agentProfiles`) with available providers, for the harness form's picker. */
+export const profilesRpc = defineRpc({
+  name: "providers.profiles",
+  input: z.object({}),
+  output: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      icon: z.string().nullable(),
+      color: z.string().nullable(),
+      provider: z.string(),
+      model: z.string().nullable(),
+      thinking: z.string().nullable(),
+      modeId: z.string().nullable(),
+      summary: z.string(),
+    }),
+  ),
+});
+
 /** The main chat's harness from homebot.json, and what Paseo resolves it to (or why it cannot). */
 export const botMainRpc = defineRpc({
   name: "bot.main",
