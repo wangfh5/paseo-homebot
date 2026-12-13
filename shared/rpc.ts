@@ -89,6 +89,13 @@ export const botSetMainRpc = defineRpc({
 const harness = z.object({ provider: z.string(), model: z.string().nullable(), modeId: z.string().nullable(), thinkingOptionId: z.string().nullable() });
 export type ScheduleHarness = z.infer<typeof harness>;
 
+/** One run of a schedule, as Paseo records it (its chat may be archived). */
+const scheduleRun = z.object({
+  agentId: z.string().nullable(),
+  status: z.enum(["running", "succeeded", "failed"]),
+  startedAt: z.string(),
+});
+export type ScheduleRun = z.infer<typeof scheduleRun>;
 const scheduleRow = z.object({
   id: z.string(),
   name: z.string().nullable(),
@@ -107,6 +114,8 @@ const scheduleRow = z.object({
   note: z.enum(["adopted", "edited", "owner"]).nullable(),
   /** Not adopted yet, because the main harness cannot be resolved on this host. */
   pending: z.boolean(),
+  /** Its latest runs, oldest first; only in lists made for the panel. */
+  runs: z.array(scheduleRun).optional(),
 });
 export type ScheduleRow = z.infer<typeof scheduleRow>;
 const scheduleList = z.object({

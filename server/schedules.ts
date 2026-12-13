@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { checkHarness, findBot, listWorkspaces, mainFor } from "./bots";
 import { type PaseoApi, connectDaemon, currentHandle } from "./handle";
 import { type HomebotJson, canonical, readMarker, writeMarker } from "./home";
-import { type ScheduleRow, botMetaOf } from "../shared/rpc";
+import { type ScheduleRow, type ScheduleRun, botMetaOf } from "../shared/rpc";
 
 /** Provider, model, mode and thinking level of a new chat; null is "unset" (the provider's or model's default). */
 export interface Harness {
@@ -30,6 +30,8 @@ export interface Schedule {
   status: "active" | "paused" | "completed";
   nextRunAt: string | null;
   lastRunAt: string | null;
+  /** Only in `scheduleInspect` replies. */
+  runs?: { agentId: string | null; status: ScheduleRun["status"]; startedAt: string }[];
 }
 
 type Reply = { schedule?: Schedule | null; error?: string | null };
@@ -398,8 +400,25 @@ async function mineOrThrow(api: ScheduleClient, home: string, scheduleId: string
   return s;
 }
 
+/** Runs shown per schedule in the panel. */
+export const RUNS_SHOWN = 5;
+
+/** The panel's list: the reconciled schedules, each with its latest runs (matched by schedule id, so renames keep them). */
+export async function panelList(paseo: PaseoApi, home: string): Promise<ScheduleList> {
+  const list = await reconcile(paseo, home);
+  const api = await schedules();
+  const rows = await Promise.all(
+    list.rows.map(async (row) => {
+      const reply = await api.scheduleInspect({ id: row.id }).catch(() => null);
+      const runs = [...(reply?.schedule?.runs ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt)).slice(-RUNS_SHOWN);
+      return { ...row, runs: runs.map(({ agentId, status, startedAt }) => ({ agentId: agentId ?? null, status, startedAt })) };
+    }),
+  );
+  return { ...list, rows };
+}
+
 export async function botSchedules(paseo: PaseoApi, botId: string) {
-  return reconcile(paseo, await homeOf(paseo, botId));
+  return panelList(paseo, await homeOf(paseo, botId));
 }
 
 /** Follow: write the main harness now. Custom: keep what the schedule has. */
@@ -426,7 +445,7 @@ export async function setScheduleFollow(paseo: PaseoApi, botId: string, schedule
     writeStates(home, states);
     writeCustom(home, custom);
   });
-  return reconcile(paseo, home);
+  return panelList(paseo, home);
 }
 
 /**
@@ -458,7 +477,7 @@ export async function setScheduleHarness(
     writeStates(home, states);
     writeCustom(home, custom);
   });
-  return reconcile(paseo, home);
+  return panelList(paseo, home);
 }
 
 export async function scheduleAction(paseo: PaseoApi, botId: string, scheduleId: string, action: "pause" | "resume" | "run") {
@@ -467,7 +486,7 @@ export async function scheduleAction(paseo: PaseoApi, botId: string, scheduleId:
   await mineOrThrow(api, home, scheduleId);
   const call = action === "pause" ? api.schedulePause : action === "resume" ? api.scheduleResume : api.scheduleRunOnce;
   ok(await call.call(api, { id: scheduleId }), scheduleId);
-  return reconcile(paseo, home);
+  return panelList(paseo, home);
 }
 
 // --- background sync: plugin start, then every few minutes, catching hand edits of homebot.json or of schedules

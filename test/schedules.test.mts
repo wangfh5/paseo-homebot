@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { MODE_POLICY, decide, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
+const { MODE_POLICY, botSchedules, decide, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
   "../server/schedules.ts"
 );
 type Harness = import("../server/schedules.ts").Harness;
@@ -319,4 +319,18 @@ test("a custom harness keeps Default model and thinking unset", async () => {
   assert.deepEqual(updates[0].newAgentConfig, { provider: "claude", model: null, modeId: "auto", thinkingOptionId: null });
   assert.deepEqual(rows[0].stored, H("claude", null, "auto", null));
   assert.deepEqual(rows[0].harness, H("claude", "opus", "auto", "medium"));
+});
+
+test("the panel list carries each schedule's latest runs, oldest first, matched by schedule id", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  const run = (day: number, status: "running" | "succeeded" | "failed") => ({ agentId: `a${day}`, status, startedAt: `2026-12-0${day}T08:00:00.000Z` });
+  const s1 = { ...sched("s1", home, {}), runs: [run(7, "running"), run(1, "succeeded"), run(2, "failed"), run(3, "succeeded"), run(4, "succeeded"), run(5, "succeeded"), run(6, "failed")] };
+  const s2 = sched("s2", home, {});
+  fakeDaemon([s1, s2]);
+  const { rows } = await botSchedules(paseo, "b1");
+  assert.deepEqual(rows[0].runs!.map((r) => `${r.agentId}:${r.status}`), ["a3:succeeded", "a4:succeeded", "a5:succeeded", "a6:failed", "a7:running"]);
+  assert.deepEqual(rows[1].runs, []);
+  // The background sync's list skips the extra inspect calls.
+  assert.equal((await reconcile(paseo, home)).rows[0].runs, undefined);
 });
