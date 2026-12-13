@@ -2,7 +2,7 @@
 
 **一个 bot，就是一个带记忆的 Paseo 工作区。** Homebot 的设计原则很简单，Paseo 已经能做的事，就直接用 Paseo。对话、历史、权限、通知、定时任务和 worker 都沿用原生功能。你选的 harness 负责读取指令和技能，Homebot 把这些对话归到同一个 bot 名下，额外维护一份跨对话、跨模型共享的 Markdown 记忆。
 
-具体来说，一个 bot 是一个 home 文件夹加上一个以 bot 名字命名、带 `bot` 标签的 Paseo 工作区；文件夹里的 `icon.svg` 就是它的图标。工作区里有一个当前主对话，以及你在里面开的任意次对话。主对话可以跑在 Claude Code、Codex、pi 或 Antigravity 上；其他 Paseo provider 也能选，但没有测试过。
+具体来说，一个 bot 是一个 home 文件夹加上一个以 bot 名字命名、带 `bot` 标签的 Paseo 工作区；文件夹里的 `icon.svg` 就是它的图标。工作区里有一个当前主对话，以及你在里面开的任意次对话。主对话可以跑在 Claude Code、Codex、pi 或 Antigravity 上；其他 Paseo provider 也能选，但没有测试过。Bots 侧边栏里每个 bot 的图标带着 Paseo 的状态角标，汇总这个 bot 运行的一切，优先级与 Paseo 相同：等待输入、出错、运行中（转动的圆环）、等待子 agent 或后台任务（虚线圆环）、未读回复。
 
 ## 工作方式
 
