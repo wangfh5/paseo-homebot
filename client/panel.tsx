@@ -190,9 +190,9 @@ function useModes(provider: string) {
 const schedulesKey = (botId: string) => ["homebot.schedules", botId];
 
 const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
-  adopted: "It differed from the main chat when Homebot first saw it.",
-  edited: "It was changed outside Homebot (Paseo's schedule page, the CLI or a chat), so Homebot stopped syncing it.",
-  owner: "Set here.",
+  adopted: "Own harness: it differed from the main chat when first seen.",
+  edited: "Own harness: changed outside Homebot, so syncing stopped.",
+  owner: "Own harness, set here.",
 };
 
 const RESULT = { succeeded: "ok", failed: "failed", running: "running" } as const;
@@ -488,10 +488,10 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
   ];
   const explain = following
     ? row.pending
-      ? "Homebot decides once the main chat's harness resolves on this host."
-      : `The main chat's model and thinking level, ${list.targetUnattended ? "in the harness's unattended mode" : "in the main chat's mode (this harness marks no unattended mode)"}. Homebot writes them into this schedule whenever the main chat changes; an edit made elsewhere turns this off.`
+      ? "Decided once the main chat's harness resolves on this host."
+      : `Main chat's model and thinking, ${list.targetUnattended ? "run unattended" : "in its own mode"}. An edit made elsewhere turns this off.`
     : row.follow
-      ? "Once saved, the schedule keeps the harness below and no longer follows the main chat."
+      ? "Once saved, keeps the harness below."
       : CUSTOM_WHY[row.note ?? "owner"];
   return (
     <Modal title={row.name ?? row.id} icon={<Icon name="CalendarClock" size={16} color={styles.title.color} />} open onOpenChange={(o) => !o && onClose()}>
@@ -503,13 +503,11 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
         <SettingsCard>
           <SettingsSwitch
             label="Follow main chat"
+            hint={explain}
             value={following}
             disabled={busy}
             onValueChange={(on) => setEdit({ follow: on, draft: on ? draft : shown })}
           />
-          <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 }}>
-            <Text style={styles.hint}>{explain}</Text>
-          </View>
           <HarnessPicker
             provider={shown.provider}
             model={shown.model}
