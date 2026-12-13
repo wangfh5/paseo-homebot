@@ -83,8 +83,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(modelsRpc, async ({ provider }, { paseo }) => listProviderModels(paseo, provider));
   server.handle(modesRpc, async ({ provider }, { paseo }) => listProviderModes(paseo, provider));
   server.handle(botMainRpc, async ({ botId }, { paseo }) => botMain(paseo, botId));
-  server.handle(botSetMainRpc, async ({ botId, provider, model, thinking }, { paseo }) => {
-    const saved = await setBotMain(paseo, botId, provider, model, thinking ?? null);
+  server.handle(botSetMainRpc, async ({ botId, provider, model, thinking, modeId }, { paseo }) => {
+    const saved = await setBotMain(paseo, botId, provider, model, thinking ?? null, modeId);
     // Followed schedules take the new harness now; a failure here does not undo the saved main.
     try {
       const { rows } = await reconcile(paseo, (await findBot(paseo, botId)).meta.home);

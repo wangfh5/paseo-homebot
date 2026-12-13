@@ -335,20 +335,25 @@ export async function listProviderModes(paseo: PaseoApi, provider: string) {
 
 export async function botMain(paseo: PaseoApi, botId: string) {
   const marker = mustMarker((await findBot(paseo, botId)).meta.home);
-  const base = { provider: mainProvider(marker), model: marker.main.model ?? null, thinking: marker.main.thinkingOptionId ?? null };
+  const provider = mainProvider(marker);
+  const modeId = mainFor(provider, null, marker.main.modeId).modeId ?? null;
+  const base = { provider, model: marker.main.model ?? null, thinking: marker.main.thinkingOptionId ?? null, modeId };
   try {
     const config = await mainConfig(paseo, marker);
-    return { ...base, resolved: config.provider, resolvedThinking: config.thinkingOptionId ?? null, error: null };
+    return { ...base, resolved: config.provider, resolvedThinking: config.thinkingOptionId ?? null, resolvedMode: config.modeId ?? null, error: null };
   } catch (error) {
-    return { ...base, resolved: null, resolvedThinking: null, error: error instanceof Error ? error.message : String(error) };
+    return { ...base, resolved: null, resolvedThinking: null, resolvedMode: null, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/** Checked before it is written, so a bad choice leaves homebot.json as it was. The mode stays only within the same provider. */
-export async function setBotMain(paseo: PaseoApi, botId: string, provider: string, model: string | null, thinking: string | null = null) {
+/**
+ * Checked before it is written, so a bad choice leaves homebot.json as it was. `modeId` omitted keeps the mode only
+ * within the same provider; null is the provider's default (Claude's `auto`).
+ */
+export async function setBotMain(paseo: PaseoApi, botId: string, provider: string, model: string | null, thinking: string | null = null, modeId?: string | null) {
   const { meta } = await findBot(paseo, botId);
   const marker = mustMarker(meta.home);
-  const keep = mainProvider(marker) === provider ? marker.main.modeId : undefined;
+  const keep = modeId !== undefined ? (modeId ?? undefined) : mainProvider(marker) === provider ? marker.main.modeId : undefined;
   const next = { ...marker, main: mainFor(provider, model, keep, thinking) };
   const { provider: resolved } = await mainConfig(paseo, next);
   // Read again: a schedule sync may have written homebot.json while Paseo was checking.

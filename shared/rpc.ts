@@ -59,8 +59,11 @@ export const botMainRpc = defineRpc({
     provider: z.string(),
     model: z.string().nullable(),
     thinking: z.string().nullable(),
+    /** The stored mode, or the one Homebot gives the provider when unset (Claude's `auto`); null is the provider's default. */
+    modeId: z.string().nullable(),
     resolved: z.string().nullable(),
     resolvedThinking: z.string().nullable(),
+    resolvedMode: z.string().nullable(),
     error: z.string().nullable(),
   }),
 });
@@ -73,6 +76,8 @@ export const botSetMainRpc = defineRpc({
     provider: z.string().trim().min(1),
     model: z.string().trim().min(1).nullable(),
     thinking: z.string().trim().min(1).nullable().optional(),
+    /** Omitted keeps the mode within the same provider; null is the provider's default (Claude's `auto`). */
+    modeId: z.string().trim().min(1).nullable().optional(),
   }),
   /** `followed`: schedules that now carry the new harness (absent when the schedule sync failed). */
   output: z.object({ resolved: z.string(), followed: z.number().optional() }),
