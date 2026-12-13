@@ -196,8 +196,12 @@ const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
 
 const RESULT = { succeeded: "ok", failed: "failed", running: "running" } as const;
 
-/** "Dec 12, 23:00". */
-const when = (at: string) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+/** "Dec 12 23:00": short enough to sit beside the run dots. */
+function when(at: string) {
+  const d = new Date(at);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 
 /** "36s", "13m", "1h 5m". */
 function duration(from: string, to: string) {
