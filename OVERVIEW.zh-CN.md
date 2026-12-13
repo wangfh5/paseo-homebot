@@ -31,7 +31,7 @@ harness 直接从 home 文件夹读取 bot 的灵魂和技能：`AGENTS.md` 链�
 - 在 bot 工作区里：Command Center 的"New main chat"，或在任意 bot 对话里输入 `/newmain`。旧主对话直接归档，不额外跑一轮（夜间整理仍会读它）；`/newmain save` 会先让它把值得长期保留的内容存进记忆；`/newmain force` 即使有 worker 在跑也照换。Paseo 0.19.1 不能按工作区隐藏 Command Center 项，所以它在别处也会出现，并回答"Not a bot workspace"。
 - 右侧 Explorer 的 **Bot** 面板列出对话、定时任务、最近的定时运行和记忆管理入口。**Main chat harness** 的选择从下一个主对话生效，对跟随它的定时任务则立即生效。安装可选的 [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) 后，可以打开 Slack 设置。渠道对话默认闲置 3 天后归档，可在 **Auto-archive channel chats** 调整或关闭。手动创建的次对话不受影响。
 - 定期任务：用 bot home 作为工作目录创建一个 Paseo 定时任务，用上面任意一种 harness 都行。每次运行都是一个知道 bot 灵魂和记忆的新对话，结束后归档；没什么要报告的运行回复 `NO_REPLY`。
-- Bot 面板的 **Schedules** 一节列出这些定时任务：频率、下次运行、启用或暂停、harness，并可暂停、恢复或立即运行一次。每个定时任务要么 **跟随主对话（Follow main chat）**，要么 **自定义（Custom）**。跟随时，Homebot 把主对话的 provider、模型和思考强度写进 Paseo 定时任务，模式用该 provider 的无人值守模式（Claude 的 Bypass，Codex 和 Antigravity 的 Full access；provider 没有标记无人值守模式时用主对话的模式），所以 Paseo 自己的定时任务页面显示的就是实际会运行的配置。自定义则保留自己的 harness，在面板里用同一个模型选择器加模式选项修改。跟随中的定时任务若在别处被改过，会转为自定义，不会被覆盖。第一次见到的定时任务只有已经一致时才跟随，所以安装或更新插件不会改动任何定时任务。
+- Bot 面板的 **Schedules** 一节列出这些定时任务：频率、下次运行、启用或暂停、harness，并可暂停、恢复或立即运行一次。每个定时任务要么 **跟随主对话（Follow main chat）**，要么 **自定义（Custom）**。跟随时，Homebot 把主对话的 provider、模型和思考强度写进 Paseo 定时任务，模式用该 provider 的无人值守模式（Claude 的 Bypass，Codex 和 Antigravity 的 Full access；provider 没有标记无人值守模式时用主对话的模式），所以 Paseo 自己的定时任务页面显示的就是实际会运行的配置。自定义则保留自己的 harness。定时任务详情里有一个 **Follow main chat** 开关：打开时，模型、思考强度和模式选择器变灰，显示跟随目标；关闭后可以编辑，初始值就是刚才显示的内容。点 **Save** 才会写入，开关和选择器的改动一起保存；关掉详情会丢弃未保存的改动。跟随中的定时任务若在别处被改过，会转为自定义，不会被覆盖。第一次见到的定时任务只有已经一致时才跟随，所以安装或更新插件不会改动任何定时任务。
 
 ## 设置与限制
 
