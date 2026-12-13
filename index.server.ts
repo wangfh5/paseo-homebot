@@ -25,7 +25,7 @@ import {
   setOrphanNotifications,
   watchOrphanPrompts,
 } from "./server/orphans";
-import { botSchedules, reconcile, scheduleAction, setScheduleFollow, setScheduleHarness, startScheduleSync } from "./server/schedules";
+import { botSchedules, reconcile, scheduleAction, scheduleRuns, setScheduleFollow, setScheduleHarness, startScheduleSync } from "./server/schedules";
 import { setTidy, startTidyTimer, tidyHistory, tidyNow, tidyRestructure, tidyStatus, tidyUndo } from "./server/tidy";
 import {
   botAdoptRpc,
@@ -36,6 +36,7 @@ import {
   botOpenMainRpc,
   botRetireRpc,
   botScheduleActionRpc,
+  botScheduleRunsRpc,
   botScheduleFollowRpc,
   botScheduleHarnessRpc,
   botSchedulesRpc,
@@ -97,6 +98,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(botSchedulesRpc, async ({ botId }, { paseo }) => (capture(paseo), botSchedules(paseo, botId)));
   server.handle(botScheduleFollowRpc, async ({ botId, scheduleId, follow }, { paseo }) => setScheduleFollow(paseo, botId, scheduleId, follow));
   server.handle(botScheduleHarnessRpc, async ({ botId, scheduleId, ...harness }, { paseo }) => setScheduleHarness(paseo, botId, scheduleId, harness));
+  server.handle(botScheduleRunsRpc, async ({ botId, scheduleId, limit }, { paseo }) => scheduleRuns(paseo, botId, scheduleId, limit));
   server.handle(botScheduleActionRpc, async ({ botId, scheduleId, action }, { paseo }) => scheduleAction(paseo, botId, scheduleId, action));
   server.handle(botChannelsRpc, async ({ botId }, { paseo }) => botChannels(paseo, botId));
   server.handle(botSetChannelsRpc, async ({ botId, archiveAfterHours }, { paseo }) => setBotChannels(paseo, botId, archiveAfterHours));

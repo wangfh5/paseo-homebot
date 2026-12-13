@@ -4,7 +4,6 @@ import {
   type PluginWorkspacePanelProps,
   useAgent,
   useAgents,
-  usePaseo,
   useRpc,
   useSettings,
   useWorkspace,
@@ -38,7 +37,9 @@ import {
   botRetireRpc,
   type ScheduleHarness,
   type ScheduleRow,
+  type ScheduleRun,
   botScheduleActionRpc,
+  botScheduleRunsRpc,
   botScheduleFollowRpc,
   botScheduleHarnessRpc,
   botSchedulesRpc,
@@ -54,7 +55,7 @@ import {
 } from "../shared/rpc";
 import { type HarnessDraft, draftOf, planScheduleSave } from "../shared/schedule-edit";
 import { homebotPrefs } from "../shared/settings";
-import { HarnessPicker, harnessLabel, useHarnesses } from "./harness";
+import { harnessLabel, useHarnesses, useHarnessRows } from "./harness";
 import { DEFAULT_MODE, modeOptions } from "./mode-options";
 import { ConfirmNewMain, showChat } from "./new-main";
 
@@ -79,6 +80,11 @@ function makeStyles(theme: PluginHostProps["theme"], compact: boolean) {
     segments: { flexDirection: "row" as const, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: c.border, borderRadius: 7, overflow: "hidden" as const },
     selected: c.surface2,
     pair: { borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: 10, gap: 4 },
+    peek: { position: "absolute" as const, left: -2, bottom: "100%" as const, marginBottom: 2, zIndex: 1, color: c.surface0, backgroundColor: c.foreground, fontSize: 11, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: "hidden" as const },
+    // Paseo's primary (default) button at its regular size.
+    primary: { flexShrink: 0, minHeight: 32, paddingHorizontal: 16, borderRadius: 999, alignItems: "center" as const, justifyContent: "center" as const, backgroundColor: c.accent },
+    primaryText: { color: c.accentForeground, fontSize: 14, fontWeight: "500" as const },
+    tag: { flexShrink: 0, color: c.foregroundMuted, fontSize: 11, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: c.border, overflow: "hidden" as const },
     sectionLabel: { color: c.foregroundMuted, fontSize: 11, fontWeight: "600" as const, textTransform: "uppercase" as const, letterSpacing: 0.4, marginTop: 4 },
     colors: c,
   };
@@ -169,52 +175,6 @@ function NewMainButton({ onPress, busy, styles }: { onPress: () => void; busy: b
   );
 }
 
-const RUNS = 5;
-
-/** Schedule runs end archived, and the client agent store holds no archived agents, so ask the host. */
-function RecentRuns({ botId, styles, open }: { botId: string; styles: Styles; open?: (id: string) => void }) {
-  const paseo = usePaseo();
-  const runs = useQuery({
-    queryKey: ["homebot.runs", botId],
-    queryFn: async () => {
-      const { entries } = await paseo.agents.list({
-        filter: { includeArchived: true },
-        sort: [{ key: "created_at", direction: "desc" }],
-        page: { limit: 200 },
-      });
-      return entries
-        .map((e) => e.agent)
-        .filter((a) => {
-          const hb = botMetaOf(a.metadata);
-          return hb?.botId === botId && hb.role === "scheduled";
-        })
-        .slice(0, RUNS);
-    },
-    refetchInterval: 15_000,
-  });
-  return (
-    <SettingsSection title="Scheduled runs">
-      <SettingsCard>
-        {runs.data?.length ? (
-          runs.data.map((a) => (
-            <LinkRow
-              key={a.id}
-              title={a.title ?? a.id}
-              hint={a.archivedAt ? ago(a.createdAt) : `${ago(a.createdAt)} · ${cap(a.status)}`}
-              styles={styles}
-              onPress={open && (() => open(a.id))}
-            />
-          ))
-        ) : (
-          <View style={styles.stack}>
-            <Text style={runs.error ? styles.error : styles.hint}>{runs.error ? String(runs.error.message) : "None yet"}</Text>
-          </View>
-        )}
-      </SettingsCard>
-    </SettingsSection>
-  );
-}
-
 /** "in 6h", "in 2d": how far off a run is. */
 function until(at: string) {
   const s = (Date.parse(at) - Date.now()) / 1000;
@@ -224,82 +184,326 @@ function until(at: string) {
   return `in ${Math.round(s / 86400)}d`;
 }
 
-/** "Claude · Opus 5.5 · Medium · auto", with labels from this host's model list. */
 /** A harness's modes with Paseo's unattended flag, cached per provider. */
 function useModes(provider: string) {
   const listModes = useRpc(modesRpc);
   return useQuery({ queryKey: ["homebot.modes", provider], queryFn: () => listModes({ provider }), staleTime: 60_000, retry: false });
 }
 
-function useHarnessText(h: ScheduleHarness | undefined) {
-  const { providers, models } = useHarnesses(h?.provider ?? "claude");
-  const modes = useModes(h?.provider ?? "claude");
-  if (!h) return "";
-  const mode = h.modeId ? (modes.data?.find((m) => m.id === h.modeId)?.label ?? h.modeId) : null;
-  const model = h.model ? models.data?.find((m) => m.id === h.model) : undefined;
-  const thinking = h.thinkingOptionId ? (model?.thinking.find((t) => t.id === h.thinkingOptionId)?.label ?? h.thinkingOptionId) : null;
-  return [harnessLabel(providers.data, h.provider), model?.label ?? h.model ?? "default model", thinking, mode].filter(Boolean).join(" · ");
-}
-
 const schedulesKey = (botId: string) => ["homebot.schedules", botId];
 
 const CUSTOM_WHY: Record<NonNullable<ScheduleRow["note"]>, string> = {
-  adopted: "It differed from the main chat when Homebot first saw it.",
-  edited: "It was changed outside Homebot (Paseo's schedule page, the CLI or a chat), so Homebot stopped syncing it.",
-  owner: "Set here.",
+  adopted: "Own harness: it differed from the main chat when first seen.",
+  edited: "Own harness: changed outside Homebot, so syncing stopped.",
+  owner: "Own harness, set here.",
 };
 
-function ScheduleRowItem({ row, onPress, styles }: { row: ScheduleRow; onPress: () => void; styles: Styles }) {
-  const harness = useHarnessText(row.harness);
-  const when = row.status === "paused" ? "Paused" : row.status === "completed" ? "Completed" : row.nextRunAt ? `next ${until(row.nextRunAt)}` : null;
-  const mode = row.pending ? "Waiting for the main harness" : row.follow ? "Follows main chat" : "Custom";
+const RESULT = { succeeded: "ok", failed: "failed", running: "running" } as const;
+
+/** "Dec 12 23:00": short enough to sit beside the run dots. */
+function when(at: string) {
+  const d = new Date(at);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** "36s", "13m", "1h 5m". */
+function duration(from: string, to: string) {
+  const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function runColor(c: Styles["colors"], status: ScheduleRun["status"]) {
+  return status === "succeeded" ? c.statusSuccess : status === "failed" ? c.statusDanger : c.foregroundMuted;
+}
+
+/** A run as a small dot, display only: hovering or long-pressing shows its date and result in a tooltip above the dots. */
+function RunDot({ run, onPeek, styles }: { run: ScheduleRun; onPeek: (run: ScheduleRun | null) => void; styles: Styles }) {
   return (
-    <LinkRow
-      title={row.name ?? row.id}
-      hint={`${[row.cadence, when].filter(Boolean).join(" · ")}\n${mode} · ${harness}`}
-      lead={<ProviderIcon provider={row.harness.provider} size={16} color={row.status === "active" ? styles.colors.foreground : styles.muted} />}
+    <Pressable
+      accessibilityLabel={`${when(run.startedAt)} · ${RESULT[run.status]}`}
+      onHoverIn={() => onPeek(run)}
+      onHoverOut={() => onPeek(null)}
+      onLongPress={() => onPeek(run)}
+      onPressOut={() => onPeek(null)}
+      hitSlop={4}
+      style={{ padding: 2 }}
+    >
+      <Dot color={runColor(styles.colors, run.status)} />
+    </Pressable>
+  );
+}
+
+/** A small icon button on a schedule row. */
+function RowIcon({ icon, label, onPress, disabled, styles, text }: { icon: string; label: string; onPress: () => void; disabled?: boolean; styles: Styles; text?: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
       onPress={onPress}
-      styles={styles}
-    />
+      hitSlop={4}
+      style={[text ? styles.pill : { padding: 6, borderRadius: 6 }, disabled && { opacity: 0.5 }]}
+    >
+      <Icon name={icon} size={14} color={text ? styles.colors.foreground : styles.muted} />
+      {text ? <Text style={[styles.hint, { color: styles.colors.foreground }]}>{text}</Text> : null}
+    </Pressable>
+  );
+}
+
+/** "Daily 08:00 · next in 21h", "Daily 08:00 · paused". */
+function whenText(row: ScheduleRow) {
+  const cadence = row.cadence.replace(/ at (?=\d)/, " ");
+  if (row.status === "paused") return `${cadence} · paused`;
+  return [cadence, row.nextRunAt ? `next ${until(row.nextRunAt)}` : null].filter(Boolean).join(" · ");
+}
+
+/**
+ * One schedule: provider icon, name, when it runs, its latest runs as dots (oldest left, newest right) with a Custom
+ * tag when it keeps its own harness, then pause/resume and Run now. Tapping the row opens its harness sheet.
+ */
+function ScheduleRowItem({ botId, row, onPress, styles }: { botId: string; row: ScheduleRow; onPress: () => void; styles: Styles }) {
+  const queryClient = useQueryClient();
+  const action = useMutation({ mutationFn: useRpc(botScheduleActionRpc), onSuccess: (data) => queryClient.setQueryData(schedulesKey(botId), data) });
+  const [confirmRun, setConfirmRun] = useState(false);
+  const [peek, setPeek] = useState<ScheduleRun | null>(null);
+  useEffect(() => {
+    if (!confirmRun) return;
+    const timer = setTimeout(() => setConfirmRun(false), 5000);
+    return () => clearTimeout(timer);
+  }, [confirmRun]);
+  const active = row.status === "active";
+  const tag = row.pending ? "Waiting" : row.follow ? null : "Custom";
+  const run = () => (confirmRun ? action.mutate({ botId, scheduleId: row.id, action: "run" }, { onSettled: () => setConfirmRun(false) }) : setConfirmRun(true));
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Open ${row.name ?? row.id}`} onPress={onPress} style={styles.row}>
+      <ProviderIcon provider={row.harness.provider} size={16} color={active ? styles.colors.foreground : styles.muted} />
+      <View style={styles.rowBody}>
+        <Text numberOfLines={1} style={[styles.title, !active && { color: styles.muted }]}>
+          {row.name ?? row.id}
+        </Text>
+        <Text numberOfLines={1} style={styles.hint}>
+          {whenText(row)}
+        </Text>
+        {row.runs?.length || tag ? (
+          <View style={[styles.trailing, { gap: 6, marginTop: 2 }]}>
+            {row.runs?.length ? (
+              <View style={[styles.trailing, { gap: 0, marginLeft: -2 }]}>
+                {row.runs.map((r) => (
+                  <RunDot key={`${r.startedAt}:${r.agentId}`} run={r} onPeek={setPeek} styles={styles} />
+                ))}
+              </View>
+            ) : null}
+            {tag ? <Text style={styles.tag}>{tag}</Text> : null}
+            {peek ? (
+              <Text numberOfLines={1} pointerEvents="none" style={styles.peek}>{`${when(peek.startedAt)} · ${RESULT[peek.status]}`}</Text>
+            ) : null}
+          </View>
+        ) : null}
+        {action.error ? <Text style={styles.error}>{String(action.error.message ?? action.error)}</Text> : null}
+      </View>
+      <View style={styles.trailing}>
+        {confirmRun ? null : (
+          <RowIcon
+            icon={active ? "Pause" : "Play"}
+            label={active ? "Pause" : "Resume"}
+            disabled={action.isPending}
+            onPress={() => action.mutate({ botId, scheduleId: row.id, action: active ? "pause" : "resume" })}
+            styles={styles}
+          />
+        )}
+        <RowIcon icon="RotateCw" label={confirmRun ? "Confirm run now" : "Run now"} text={confirmRun ? "Run now?" : undefined} disabled={action.isPending} onPress={run} styles={styles} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** Active first by next run, then paused. */
+function sortRows(rows: ScheduleRow[]) {
+  const key = (r: ScheduleRow) => (r.status === "active" ? (r.nextRunAt ? Date.parse(r.nextRunAt) : Number.MAX_SAFE_INTEGER - 1) : Number.MAX_SAFE_INTEGER);
+  return [...rows].sort((a, b) => key(a) - key(b));
+}
+
+const HISTORY_PAGE = 20;
+
+/** A small selectable chip. */
+function Chip({ label, selected, onPress, styles }: { label: string; selected: boolean; onPress: () => void; styles: Styles }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.pill, selected && { backgroundColor: styles.selected }]}>
+      <Text numberOfLines={1} style={[styles.hint, selected && { color: styles.title.color }]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
 /**
- * The bot's Paseo schedules (new chats started in the bot home). Each follows the main chat's harness, which Homebot
- * writes into the schedule, or keeps its own, edited here as in Paseo's schedule page.
+ * Every run of the bot's schedules, ended one-off schedules included, newest first, 20 at a time. Tapping a run
+ * opens its chat; Paseo shows a finished run's archived chat with its own Unarchive button.
  */
-function BotSchedules({ botId, styles }: { botId: string; styles: Styles }) {
-  const list = useRpc(botSchedulesRpc);
-  const query = useQuery({ queryKey: schedulesKey(botId), queryFn: () => list({ botId }), refetchInterval: 60_000 });
-  const [openId, setOpenId] = useState<string | null>(null);
-  const rows = query.data?.rows ?? [];
-  const row = rows.find((r) => r.id === openId);
+function RunHistory({ botId, open, onOpenChange, openChat, styles }: { botId: string; open: boolean; onOpenChange: (open: boolean) => void; openChat?: (agentId: string) => void; styles: Styles }) {
+  const runsRpc = useRpc(botScheduleRunsRpc);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [limit, setLimit] = useState(HISTORY_PAGE);
+  const query = useQuery({
+    queryKey: ["homebot.schedule.runs", botId, filter, limit],
+    queryFn: () => runsRpc({ botId, scheduleId: filter, limit }),
+    enabled: open,
+    placeholderData: (prev) => prev,
+  });
+  const data = query.data;
+  const names = new Map((data?.schedules ?? []).map((s) => [s.id, s.name ?? s.id]));
+  const choose = (id: string | null) => {
+    setFilter(id);
+    setLimit(HISTORY_PAGE);
+  };
   return (
-    <SettingsSection title="Schedules">
+    <Modal
+      title="Schedule history"
+      icon={<Icon name="History" size={16} color={styles.title.color} />}
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) choose(null);
+      }}
+    >
+      <Modal.Content>
+        {(data?.schedules.length ?? 0) > 1 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+            <Chip label="All" selected={filter === null} onPress={() => choose(null)} styles={styles} />
+            {data!.schedules.map((s) => (
+              <Chip key={s.id} label={s.name ?? s.id} selected={filter === s.id} onPress={() => choose(s.id)} styles={styles} />
+            ))}
+          </View>
+        ) : null}
+        {query.error ? <Text style={styles.error}>{String(query.error.message ?? query.error)}</Text> : null}
+        {query.isLoading && !data ? <Text style={styles.hint}>Loading runs…</Text> : null}
+        {data && !data.runs.length ? <Text style={styles.hint}>No runs yet.</Text> : null}
+        {data?.runs.length ? (
+          <SettingsCard>
+            {data.runs.map((r) => {
+              const agentId = r.agentId;
+              const hint = [when(r.startedAt), RESULT[r.status], r.endedAt ? duration(r.startedAt, r.endedAt) : null].filter(Boolean).join(" · ");
+              return (
+                <LinkRow
+                  key={`${r.scheduleId}:${r.startedAt}`}
+                  title={names.get(r.scheduleId) ?? r.scheduleId}
+                  hint={r.summary ? `${hint}\n${r.summary}` : hint}
+                  lead={<Dot color={runColor(styles.colors, r.status)} />}
+                  error={r.status === "failed"}
+                  onPress={
+                    agentId && openChat
+                      ? () => {
+                          onOpenChange(false);
+                          openChat(agentId);
+                        }
+                      : undefined
+                  }
+                  styles={styles}
+                />
+              );
+            })}
+          </SettingsCard>
+        ) : null}
+        {data && data.runs.length < data.total ? (
+          <Pressable accessibilityRole="button" disabled={query.isFetching} onPress={() => setLimit(limit + HISTORY_PAGE)} style={[styles.pill, { alignSelf: "center", marginTop: 8 }]}>
+            <Text style={styles.hint}>{query.isFetching ? "Loading…" : `Show more (${data.total - data.runs.length})`}</Text>
+          </Pressable>
+        ) : null}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
+/**
+ * The bot's Paseo schedules (new chats started in the bot home), with their latest runs. Each follows the main
+ * chat's harness, which Homebot writes into the schedule, or keeps its own, edited in the row's sheet. Ended one-off
+ * schedules show only in History.
+ */
+function BotSchedules({ botId, styles, open }: { botId: string; styles: Styles; open?: (id: string) => void }) {
+  const list = useRpc(botSchedulesRpc);
+  const query = useQuery({ queryKey: schedulesKey(botId), queryFn: () => list({ botId }), refetchInterval: 30_000 });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const rows = sortRows((query.data?.rows ?? []).filter((r) => r.status !== "completed"));
+  const row = rows.find((r) => r.id === openId);
+  const runCount = query.data?.runCount ?? 0;
+  return (
+    <SettingsSection
+      title="Schedules"
+      trailing={runCount ? <HeaderAction icon="History" label={`History (${runCount})`} onPress={() => setHistoryOpen(true)} styles={styles} /> : null}
+    >
       <SettingsCard>
-        {rows.length ? (
-          rows.map((r) => <ScheduleRowItem key={r.id} row={r} onPress={() => setOpenId(r.id)} styles={styles} />)
-        ) : (
+        {rows.map((r) => (
+          <ScheduleRowItem key={r.id} botId={botId} row={r} onPress={() => setOpenId(r.id)} styles={styles} />
+        ))}
+        {!rows.length ? (
           <View style={styles.stack}>
             <Text style={query.error ? styles.error : styles.hint}>
               {query.error ? String(query.error.message) : query.isLoading ? "…" : "None. A Paseo schedule whose working folder is the bot home shows up here."}
             </Text>
           </View>
-        )}
+        ) : null}
       </SettingsCard>
       {query.data?.mainError && rows.length ? <Text style={[styles.error, { marginTop: 8 }]}>Main chat harness: {query.data.mainError}</Text> : null}
       {row && query.data ? <ScheduleSheet botId={botId} row={row} list={query.data} onClose={() => setOpenId(null)} styles={styles} /> : null}
+      <RunHistory botId={botId} open={historyOpen} onOpenChange={setHistoryOpen} openChat={open} styles={styles} />
     </SettingsSection>
   );
 }
 
 type ScheduleList = { target: ScheduleHarness | null; targetUnattended: boolean };
-/** A provider's modes as a select (see `modeOptions`). Empty for a provider without modes. */
-function ModeSelect({ provider, value, onChange, disabled }: { provider: string; value: string | null; onChange: (modeId: string | null) => void; disabled?: boolean }) {
+/** A provider's modes as a select (see `modeOptions`); null for a provider without modes, so a card leaves no empty row. */
+function useModeRow(provider: string, value: string | null, onChange: (modeId: string | null) => void, disabled?: boolean) {
   const modes = useModes(provider);
   const list = modes.data ?? [];
   if (!list.length && !value) return null;
-  return <SettingsSelect label="Mode" value={value ?? DEFAULT_MODE} options={modeOptions(list, value)} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
+  return <SettingsSelect key="mode" label="Mode" value={value ?? DEFAULT_MODE} options={modeOptions(list, value)} disabled={disabled || modes.isLoading} onValueChange={(next) => onChange(next === DEFAULT_MODE ? null : next)} />;
+}
+
+/**
+ * The harness form both sheets share: Model, Thinking and Mode as equal rows of one card, divided like any settings
+ * card, after an optional first row (the schedule sheet's Follow switch).
+ */
+function HarnessForm({
+  first,
+  value,
+  onHarness,
+  onMode,
+  disabled,
+  styles,
+}: {
+  first?: ReactNode;
+  value: HarnessDraft;
+  onHarness: (provider: string, model: string | null, thinking: string | null) => void;
+  onMode: (modeId: string | null) => void;
+  disabled?: boolean;
+  styles: Styles;
+}) {
+  const rows = useHarnessRows({ provider: value.provider, model: value.model, thinking: value.thinking, onChange: onHarness, disabled, colors: styles.colors });
+  const mode = useModeRow(value.provider, value.modeId, onMode, disabled);
+  return (
+    <SettingsCard>
+      {first}
+      {rows}
+      {mode}
+    </SettingsCard>
+  );
+}
+
+/** A sheet's main action as a primary button, outside its cards and right-aligned, with an optional short note (or error) to its left. */
+function SheetFooter({ note, error, label, disabled, onPress, styles }: { note?: string | null; error?: unknown; label: string; disabled?: boolean; onPress: () => void; styles: Styles }) {
+  const text = error ? String((error as Error).message ?? error) : note;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 12 }}>
+      {text ? <Text style={[error ? styles.error : styles.hint, { flexShrink: 1, textAlign: "right" }]}>{text}</Text> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.primary, pressed && { opacity: 0.85 }, disabled && { opacity: 0.5 }]}>
+        <Text style={styles.primaryText}>{label}</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; row: ScheduleRow; list: ScheduleList; onClose: () => void; styles: Styles }) {
@@ -307,12 +511,10 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
   const done = { onSuccess: (data: unknown) => queryClient.setQueryData(schedulesKey(botId), data) };
   const follow = useMutation({ mutationFn: useRpc(botScheduleFollowRpc), ...done });
   const setHarness = useMutation({ mutationFn: useRpc(botScheduleHarnessRpc), ...done });
-  const action = useMutation({ mutationFn: useRpc(botScheduleActionRpc), ...done });
   // Unsaved switch and picker state; null is "as saved". The sheet unmounts on close, which discards it.
   const [edit, setEdit] = useState<{ follow: boolean; draft: HarnessDraft } | null>(null);
-  const [confirmRun, setConfirmRun] = useState(false);
-  const busy = follow.isPending || setHarness.isPending || action.isPending;
-  const error = follow.error ?? setHarness.error ?? action.error;
+  const busy = follow.isPending || setHarness.isPending;
+  const error = follow.error ?? setHarness.error;
   const stored = draftOf(row.stored);
   const target = list.target ? draftOf(list.target) : stored;
   const following = edit?.follow ?? row.follow;
@@ -332,10 +534,10 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
   ];
   const explain = following
     ? row.pending
-      ? "Homebot decides once the main chat's harness resolves on this host."
-      : `The main chat's model and thinking level, ${list.targetUnattended ? "in the harness's unattended mode" : "in the main chat's mode (this harness marks no unattended mode)"}. Homebot writes them into this schedule whenever the main chat changes; an edit made elsewhere turns this off.`
+      ? "Decided once the main chat's harness resolves on this host."
+      : `Main chat's model and thinking, ${list.targetUnattended ? "run unattended" : "in its own mode"}. An edit made elsewhere turns this off.`
     : row.follow
-      ? "Once saved, the schedule keeps the harness below and no longer follows the main chat."
+      ? "Once saved, keeps the harness below."
       : CUSTOM_WHY[row.note ?? "owner"];
   return (
     <Modal title={row.name ?? row.id} icon={<Icon name="CalendarClock" size={16} color={styles.title.color} />} open onOpenChange={(o) => !o && onClose()}>
@@ -344,51 +546,15 @@ function ScheduleSheet({ botId, row, list, onClose, styles }: { botId: string; r
           {when.filter(Boolean).join(" · ")}
           {`\nSchedule ${row.id}. Its prompt and cadence are edited in Paseo's schedules.`}
         </Text>
-        <SettingsCard>
-          <SettingsSwitch
-            label="Follow main chat"
-            value={following}
-            disabled={busy}
-            onValueChange={(on) => setEdit({ follow: on, draft: on ? draft : shown })}
-          />
-          <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 }}>
-            <Text style={styles.hint}>{explain}</Text>
-          </View>
-          <HarnessPicker
-            provider={shown.provider}
-            model={shown.model}
-            thinking={shown.thinking}
-            colors={styles.colors}
-            disabled={busy || following}
-            onChange={(provider, model, thinking) => setEdit({ follow: false, draft: { provider, model, thinking, modeId: provider === draft.provider ? draft.modeId : null } })}
-          />
-          <ModeSelect provider={shown.provider} value={shown.modeId} disabled={busy || following} onChange={(modeId) => setEdit({ follow: false, draft: { ...draft, modeId } })} />
-          <SettingsAction
-            label="Save"
-            hint="Written into the Paseo schedule, as its schedule page would."
-            actionLabel={follow.isPending || setHarness.isPending ? "Saving…" : "Save"}
-            disabled={plan.kind === "none" || busy}
-            onPress={save}
-          />
-        </SettingsCard>
-        <SettingsCard>
-          {row.status === "completed" ? null : (
-            <SettingsAction
-              label={row.status === "paused" ? "Paused" : "Active"}
-              actionLabel={row.status === "paused" ? "Resume" : "Pause"}
-              disabled={busy}
-              onPress={() => action.mutate({ botId, scheduleId: row.id, action: row.status === "paused" ? "resume" : "pause" })}
-            />
-          )}
-          <SettingsAction
-            label="Run now"
-            hint={confirmRun ? "Starts a run now, outside its cadence." : "One run now; the cadence is unchanged."}
-            actionLabel={confirmRun ? "Confirm" : "Run now"}
-            disabled={busy}
-            onPress={() => (confirmRun ? action.mutate({ botId, scheduleId: row.id, action: "run" }, { onSettled: () => setConfirmRun(false) }) : setConfirmRun(true))}
-          />
-        </SettingsCard>
-        {error ? <Text style={styles.error}>{String(error.message ?? error)}</Text> : null}
+        <HarnessForm
+          first={<SettingsSwitch key="follow" label="Follow main chat" hint={explain} value={following} disabled={busy} onValueChange={(on) => setEdit({ follow: on, draft: on ? draft : shown })} />}
+          value={shown}
+          disabled={busy || following}
+          onHarness={(provider, model, thinking) => setEdit({ follow: false, draft: { provider, model, thinking, modeId: provider === draft.provider ? draft.modeId : null } })}
+          onMode={(modeId) => setEdit({ follow: false, draft: { ...draft, modeId } })}
+          styles={styles}
+        />
+        <SheetFooter error={error} label={busy ? "Saving…" : "Save"} disabled={plan.kind === "none" || busy} onPress={save} styles={styles} />
       </Modal.Content>
     </Modal>
   );
@@ -836,52 +1002,41 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
         <Modal.Content>
         <Text style={styles.hint}>Slack chats and fallback workers use this, mode included; following schedules take the model but run unattended.</Text>
         {current ? (
-          <SettingsCard>
-            <HarnessPicker
-              provider={current.provider}
-              model={current.model}
-              thinking={current.thinking}
-              colors={styles.colors}
-              disabled={save.isPending}
-              onChange={(provider, model, thinking) => {
-                // Another provider starts from its default mode: Claude's Auto, else the provider's own.
-                setDraft({ provider, model, thinking, modeId: provider === current.provider ? current.modeId : provider === "claude" ? "auto" : null });
-                setSaved(false);
-              }}
-            />
-            <ModeSelect
-              provider={current.provider}
-              value={current.modeId}
-              disabled={save.isPending}
-              onChange={(modeId) => {
-                setDraft({ ...current, modeId });
-                setSaved(false);
-              }}
-            />
-          </SettingsCard>
+          <HarnessForm
+            value={current}
+            disabled={save.isPending}
+            onHarness={(provider, model, thinking) => {
+              // Another provider starts from its default mode: Claude's Auto, else the provider's own.
+              setDraft({ provider, model, thinking, modeId: provider === current.provider ? current.modeId : provider === "claude" ? "auto" : null });
+              setSaved(false);
+            }}
+            onMode={(modeId) => {
+              setDraft({ ...current, modeId });
+              setSaved(false);
+            }}
+            styles={styles}
+          />
         ) : null}
-        <SettingsCard>
-          {saved ? (
-            <SettingsAction
-              label="Saved"
-              hint={`The current main chat keeps its harness. Start a new one to switch; the old one is archived.${save.data?.followed ? ` ${plural(save.data.followed, "schedule")} following the main chat now use${save.data.followed === 1 ? "s" : ""} it.` : ""}`}
-              actionLabel="New main chat"
-              onPress={() => {
-                setOpen(false);
-                onNewMain();
-              }}
-            />
-          ) : (
-            <SettingsAction
-              label="Save"
-              hint="Checked on this host first. Takes effect at the next main chat."
-              error={save.error ? String(save.error.message ?? save.error) : null}
-              actionLabel={save.isPending ? "Checking…" : "Save"}
-              disabled={!changed || save.isPending}
-              onPress={() => draft && save.mutate({ botId, ...draft }, { onSuccess: () => (setSaved(true), setDraft(null)) })}
-            />
-          )}
-        </SettingsCard>
+        {saved ? (
+          <SheetFooter
+            note={`Saved; the current main chat keeps its harness.${save.data?.followed ? ` ${plural(save.data.followed, "schedule")} now follow${save.data.followed === 1 ? "s" : ""} it.` : ""}`}
+            label="New main chat"
+            onPress={() => {
+              setOpen(false);
+              onNewMain();
+            }}
+            styles={styles}
+          />
+        ) : (
+          <SheetFooter
+            note="Takes effect at the next main chat."
+            error={save.error}
+            label={save.isPending ? "Checking…" : "Save"}
+            disabled={!changed || save.isPending}
+            onPress={() => draft && save.mutate({ botId, ...draft }, { onSuccess: () => (setSaved(true), setDraft(null)) })}
+            styles={styles}
+          />
+        )}
         </Modal.Content>
       </Modal>
     </>
@@ -1027,8 +1182,7 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
         {newMain.error ? <Text style={[styles.error, { marginTop: 8 }]}>{String(newMain.error.message ?? newMain.error)}</Text> : null}
         <ConfirmNewMain open={confirmNewMain} onOpenChange={setConfirmNewMain} onConfirm={startNewMain} colors={theme.colors} />
       </SettingsSection>
-      <BotSchedules botId={botId} styles={styles} />
-      <RecentRuns botId={botId} styles={styles} open={open} />
+      <BotSchedules botId={botId} styles={styles} open={open} />
       <MemoryTidy botId={botId} styles={styles} />
       <SettingsSection title="Bot">
         <MainHarness botId={botId} onNewMain={askNewMain} styles={styles} />

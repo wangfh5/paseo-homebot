@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { newMarker, readMarker, writeMarker } = await import("../server/home.ts");
-const { MODE_POLICY, decide, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
+const { MODE_POLICY, botSchedules, decide, scheduleAction, scheduleRuns, describeCadence, followHarness, normalize, readStates, reconcile, setScheduleClient, setScheduleFollow, setScheduleHarness } = await import(
   "../server/schedules.ts"
 );
 type Harness = import("../server/schedules.ts").Harness;
@@ -81,9 +81,12 @@ test("cadences read as words", () => {
   assert.equal(cron("30 6 13 12 *"), "Dec 13 at 06:30");
   assert.equal(cron("0 8 * * 1,3"), "Mon, Wed at 08:00");
   assert.equal(cron("5 * * * *"), "Hourly at :05");
-  assert.equal(cron("*/10 * * * *", "UTC"), "cron */10 * * * * (UTC)");
+  assert.equal(cron("*/10 * * * *", "UTC"), "Every 10 min (UTC)");
+  assert.equal(cron("0 0 1 */2 *"), "cron 0 0 1 */2 *");
   assert.equal(describeCadence({ type: "every", everyMs: 30 * 60_000 }), "Every 30 min");
   assert.equal(describeCadence({ type: "every", everyMs: 2 * 3_600_000 }), "Every 2 hours");
+  assert.equal(describeCadence({ type: "cron", expression: "*/1 * * * *" }, "UTC"), "Every minute");
+  assert.equal(describeCadence({ type: "cron", expression: "*/15 * * * *" }, "UTC"), "Every 15 min");
 });
 
 // --- reconcile against a fake daemon
@@ -146,7 +149,12 @@ function fakeDaemon(list: Schedule[]) {
     },
     schedulePause: async () => ({ schedule: null, error: "unused" }),
     scheduleResume: async () => ({ schedule: null, error: "unused" }),
-    scheduleRunOnce: async () => ({ schedule: null, error: "unused" }),
+    scheduleRunOnce: async (o: { id: string }) => {
+      const s = list.find((x) => x.id === o.id)!;
+      if (s.name === "refused") return { schedule: null, error: "schedule is busy" };
+      s.runs = [...(s.runs ?? []), { agentId: null, status: "running" as const, startedAt: new Date().toISOString() }];
+      return new Promise<never>(() => {}); // Paseo answers when the run ends
+    },
     scheduleInspect: async (o: { id: string }) => {
       await beforeInspect?.(o.id);
       return { schedule: structuredClone(list.find((x) => x.id === o.id) ?? null), error: null };
@@ -319,4 +327,53 @@ test("a custom harness keeps Default model and thinking unset", async () => {
   assert.deepEqual(updates[0].newAgentConfig, { provider: "claude", model: null, modeId: "auto", thinkingOptionId: null });
   assert.deepEqual(rows[0].stored, H("claude", null, "auto", null));
   assert.deepEqual(rows[0].harness, H("claude", "opus", "auto", "medium"));
+});
+
+test("the panel list carries each schedule's latest runs, oldest first, matched by schedule id", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  const run = (day: number, status: "running" | "succeeded" | "failed") => ({ agentId: `a${day}`, status, startedAt: `2026-12-0${day}T08:00:00.000Z` });
+  const s1 = { ...sched("s1", home, {}), runs: [run(7, "running"), run(1, "succeeded"), run(2, "failed"), run(3, "succeeded"), run(4, "succeeded"), run(5, "succeeded"), run(6, "failed")] };
+  const s2 = sched("s2", home, {});
+  fakeDaemon([s1, s2]);
+  const { rows } = await botSchedules(paseo, "b1");
+  assert.deepEqual(rows[0].runs!.map((r) => `${r.agentId}:${r.status}`), ["a3:succeeded", "a4:succeeded", "a5:succeeded", "a6:failed", "a7:running"]);
+  assert.deepEqual(rows[1].runs, []);
+  // The background sync's list skips the extra inspect calls.
+  assert.equal((await reconcile(paseo, home)).rows[0].runs, undefined);
+});
+
+test("Run now answers once the run has started, and still reports a refusal", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  fakeDaemon([sched("s1", home, {}), { ...sched("s2", home, {}), name: "refused" }]);
+  const { rows } = await scheduleAction(paseo, "b1", "s1", "run");
+  assert.deepEqual(rows.find((r) => r.id === "s1")!.runs!.map((r) => r.status), ["running"]);
+  await assert.rejects(scheduleAction(paseo, "b1", "s2", "run"), /busy/);
+});
+
+test("History lists every run of the bot's schedules, ended ones included, newest first, filtered and paged", async () => {
+  const home = bot({ provider: "claude", modeId: "auto" });
+  homeForBot = home;
+  const r = (agentId: string, day: number, status: "running" | "succeeded" | "failed", extra: Record<string, string | null> = {}) => ({
+    agentId,
+    status,
+    startedAt: `2026-12-0${day}T08:00:00.000Z`,
+    endedAt: status === "running" ? null : `2026-12-0${day}T08:13:00.000Z`,
+    ...extra,
+  });
+  fakeDaemon([
+    { ...sched("daily", home, {}), runs: [r("d1", 1, "succeeded", { output: "\n\nNO_REPLY" }), r("d3", 3, "failed", { output: "partial", error: "Boom\nstack" }), r("d5", 5, "running")] },
+    { ...sched("once", home, {}), status: "completed" as const, runs: [r("o2", 2, "succeeded", { output: "Checked.\nDetails" })] },
+    sched("quiet", home, {}),
+    { ...sched("elsewhere", "/elsewhere", {}), runs: [r("x4", 4, "succeeded")] },
+  ]);
+  const all = await scheduleRuns(paseo, "b1", null, 3);
+  assert.deepEqual(all.runs.map((x) => x.agentId), ["d5", "d3", "o2"]);
+  assert.equal(all.total, 4);
+  assert.deepEqual(all.schedules.map((s) => s.id), ["daily", "once"]);
+  assert.deepEqual(all.runs.map((x) => x.summary), [null, "Boom", "Checked."]);
+  const once = await scheduleRuns(paseo, "b1", "once", 20);
+  assert.deepEqual([once.runs.map((x) => x.agentId), once.total], [["o2"], 1]);
+  assert.equal((await botSchedules(paseo, "b1")).runCount, 4);
 });

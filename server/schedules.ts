@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { checkHarness, findBot, listWorkspaces, mainFor } from "./bots";
 import { type PaseoApi, connectDaemon, currentHandle } from "./handle";
 import { type HomebotJson, canonical, readMarker, writeMarker } from "./home";
-import { type ScheduleRow, botMetaOf } from "../shared/rpc";
+import { type ScheduleRow, type ScheduleRun, botMetaOf } from "../shared/rpc";
 
 /** Provider, model, mode and thinking level of a new chat; null is "unset" (the provider's or model's default). */
 export interface Harness {
@@ -30,6 +30,8 @@ export interface Schedule {
   status: "active" | "paused" | "completed";
   nextRunAt: string | null;
   lastRunAt: string | null;
+  /** Only in `scheduleInspect` replies. */
+  runs?: { agentId: string | null; status: ScheduleRun["status"]; startedAt: string; endedAt?: string | null; output?: string | null; error?: string | null }[];
 }
 
 type Reply = { schedule?: Schedule | null; error?: string | null };
@@ -193,6 +195,10 @@ export function describeCadence(c: Cadence, hostZone = Intl.DateTimeFormat().res
     if (day) when = `${day} at ${times}`;
   } else if (/^\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     when = `Hourly at :${pad(minute)}`;
+  } else if (/^\*\/\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+    // Paseo's `--every 5m` is stored as `*/5 * * * *`.
+    const n = Number(minute.slice(2));
+    when = n === 1 ? "Every minute" : `Every ${n} min`;
   }
   return `${when ?? `cron ${c.expression}`}${zone}`;
 }
@@ -295,6 +301,8 @@ export interface ScheduleList {
   target: Harness | null;
   /** The target's mode is the provider's unattended mode (false: the provider marks none, so the main chat's). */
   targetUnattended: boolean;
+  /** Only in lists made for the panel: runs recorded across the bot's schedules. */
+  runCount?: number;
 }
 
 export function reconcile(paseo: PaseoApi, home: string): Promise<ScheduleList> {
@@ -398,8 +406,63 @@ async function mineOrThrow(api: ScheduleClient, home: string, scheduleId: string
   return s;
 }
 
+/** How long Run now waits for Paseo before answering with the run in progress. */
+export const RUN_WAIT_MS = 2000;
+
+/** Runs shown per schedule in the panel. */
+export const RUNS_SHOWN = 5;
+
+/** The panel's list: the reconciled schedules, each with its latest runs (matched by schedule id, so renames keep them). */
+export async function panelList(paseo: PaseoApi, home: string): Promise<ScheduleList> {
+  const list = await reconcile(paseo, home);
+  const api = await schedules();
+  let runCount = 0;
+  const rows = await Promise.all(
+    list.rows.map(async (row) => {
+      const all = await runsOf(api, row.id);
+      runCount += all.length;
+      const runs = all.slice(-RUNS_SHOWN).map(({ agentId, status, startedAt }) => ({ agentId: agentId ?? null, status, startedAt }));
+      return { ...row, runs };
+    }),
+  );
+  return { ...list, rows, runCount };
+}
+
+/** A schedule's recorded runs, oldest first (none if it cannot be read). */
+async function runsOf(api: ScheduleClient, id: string) {
+  const reply = await api.scheduleInspect({ id }).catch(() => null);
+  return [...(reply?.schedule?.runs ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+const firstLine = (text: string | null | undefined) => text?.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? null;
+
+/** The History modal's list: every run of the bot's schedules (ended ones included), newest first. */
+export async function scheduleRuns(paseo: PaseoApi, botId: string, scheduleId: string | null, limit: number) {
+  const home = await homeOf(paseo, botId);
+  const api = await schedules();
+  const listed = await api.scheduleList();
+  if (listed.error) throw new Error(listed.error);
+  const mine = listed.schedules.filter((s) => isMine(s, home));
+  const perSchedule = await Promise.all(mine.map(async (s) => ({ s, runs: await runsOf(api, s.id) })));
+  const withRuns = perSchedule.filter((x) => x.runs.length);
+  const all = withRuns
+    .filter((x) => !scheduleId || x.s.id === scheduleId)
+    .flatMap(({ s, runs }) =>
+      runs.map((r) => ({
+        scheduleId: s.id,
+        agentId: r.agentId ?? null,
+        status: r.status,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt ?? null,
+        summary: firstLine(r.status === "failed" ? (r.error ?? r.output) : r.output),
+      })),
+    )
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return { runs: all.slice(0, limit), total: all.length, schedules: withRuns.map(({ s }) => ({ id: s.id, name: s.name })) };
+}
+
 export async function botSchedules(paseo: PaseoApi, botId: string) {
-  return reconcile(paseo, await homeOf(paseo, botId));
+  return panelList(paseo, await homeOf(paseo, botId));
 }
 
 /** Follow: write the main harness now. Custom: keep what the schedule has. */
@@ -426,7 +489,7 @@ export async function setScheduleFollow(paseo: PaseoApi, botId: string, schedule
     writeStates(home, states);
     writeCustom(home, custom);
   });
-  return reconcile(paseo, home);
+  return panelList(paseo, home);
 }
 
 /**
@@ -458,16 +521,22 @@ export async function setScheduleHarness(
     writeStates(home, states);
     writeCustom(home, custom);
   });
-  return reconcile(paseo, home);
+  return panelList(paseo, home);
 }
 
 export async function scheduleAction(paseo: PaseoApi, botId: string, scheduleId: string, action: "pause" | "resume" | "run") {
   const home = await homeOf(paseo, botId);
   const api = await schedules();
   await mineOrThrow(api, home, scheduleId);
-  const call = action === "pause" ? api.schedulePause : action === "resume" ? api.scheduleResume : api.scheduleRunOnce;
-  ok(await call.call(api, { id: scheduleId }), scheduleId);
-  return reconcile(paseo, home);
+  if (action === "run") {
+    // Paseo answers run-once when the run ends. Wait only long enough to catch a refusal, then show it running.
+    const started = api.scheduleRunOnce({ id: scheduleId }).then((reply) => ok(reply, scheduleId));
+    started.catch((error) => console.error(`[homebot] run of schedule ${scheduleId} failed:`, String(error)));
+    await Promise.race([started, new Promise((resolve) => setTimeout(resolve, RUN_WAIT_MS))]);
+    return panelList(paseo, home);
+  }
+  ok(await (action === "pause" ? api.schedulePause({ id: scheduleId }) : api.scheduleResume({ id: scheduleId })), scheduleId);
+  return panelList(paseo, home);
 }
 
 // --- background sync: plugin start, then every few minutes, catching hand edits of homebot.json or of schedules

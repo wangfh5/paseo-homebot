@@ -37,7 +37,7 @@ Open `memory/MEMORY.md` in Files to see what carries across chats. Each dated li
 - **Memory → History** shows changes from both tasks. Restore returns the memory files to a previous snapshot and can overwrite newer edits. The log keeps the restore entry.
 
 <p align="center">
-  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, scheduled runs and both memory tasks" width="390" align="middle"></a>
+  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, schedules with their recent runs, and Chat tidy-up" width="390" align="middle"></a>
   <a href="assets/memory.png"><img src="assets/memory.png" alt="Last run expanded to show a new preference and a changed meeting time in MEMORY.md" width="390" align="middle"></a>
 </p>
 
@@ -97,19 +97,21 @@ A bot home:
 
 ## Recurring work
 
-Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists the schedules and recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
+Use a Paseo new-agent schedule whose working folder (`--cwd`) is the bot home itself; a run in a subfolder of the home is an ordinary agent without `SOUL.md` or the bot rules. Each run is a fresh chat that knows the soul, skills and memory, gets its own workspace, and is archived when it ends; the Bot panel lists the schedules with their recent runs. Each schedule picks its own provider: `--provider codex/<model>` or `pi/<model>` works as well as Claude.
 
 ```bash
 paseo schedule create --name my-bot-morning --cwd ~/Bots/my-bot --provider claude/<model> --mode auto \
   --cron "0 9 * * *" --timezone Europe/London "Check what is new in my reading list and summarise it."
 ```
 
-The **Schedules** section of the Bot panel lists these schedules (name, cadence, next run, active or paused, harness) and can pause, resume or run one now. Each one either **follows the main chat** or keeps a **Custom** harness:
+The **Schedules** section of the Bot panel shows one row per schedule: provider icon, name, cadence and next run ("Daily 08:00 · next in 21h"), its last five runs as dots, newest on the right (green done, red failed, grey running; hover or long-press one for its date and result), and buttons to pause (‖) or resume (▷) and to run now (↻, asks once more before it starts). **History (n)** in the section header lists every run, newest first, 20 at a time: schedule, time, result, duration and the first line of the reply, with chips to show one schedule. Runs belong to their schedule by id, so a renamed schedule keeps its history and a deleted one takes its runs with it. A finished one-off schedule leaves the list and lives on in History. Tapping a run there opens its chat; the chat was archived when the run ended, and Paseo has no read-only view of an archived chat, so it shows Paseo's page for it, whose **Unarchive** shows the conversation. Tapping a row opens its harness sheet. Each schedule either **follows the main chat** or keeps a **Custom** harness, marked by a small Custom tag:
 
 - **Follow main chat** (the default for a schedule set up like the main chat): Homebot writes the main chat's provider, model and thinking level into the stored Paseo schedule, with the provider's unattended mode (the one Paseo flags `isUnattended`: Claude's Bypass, Codex's and Antigravity's Full access; the main chat's mode for a provider that flags none). It does so when you save **Main chat harness**, at plugin start, every 10 minutes and whenever the panel loads the list, so Paseo's own schedule page always shows what will run.
 - **Custom**: the schedule keeps its own harness. In a schedule's sheet, the **Follow main chat** switch sits above the model picker, thinking level and Mode select. While it is on they are greyed out and show the follow target; turned off they become editable, starting from what they showed. Nothing is written until **Save**, which covers both the switch and the pickers; closing the sheet discards unsaved changes. Saving with the switch off and unchanged pickers only stops following, and writes nothing to Paseo.
 - A followed schedule edited elsewhere (Paseo's schedule page, the CLI, a chat with Paseo's tools) no longer matches what Homebot last wrote; it turns Custom and is never overwritten.
 - A schedule Homebot sees for the first time follows only if it already runs as a followed one would (an unset model or thinking level counts as the default Paseo lists); otherwise it starts Custom. So turning this on changes no schedule.
+
+<p align="center"><a href="assets/schedule-history.png"><img src="assets/schedule-history.png" alt="Schedule history listing runs newest first, with chips to filter by schedule" width="390"></a></p>
 
 Custom schedule ids are kept in `homebot.json` as `customSchedules`; delete an id there to make that schedule follow again. Paseo's plugin SDK has no schedule calls, so the plugin opens one client connection to its own daemon (as its self-connection does) for listing, updating, pausing, resuming and running schedules; Paseo's CLI and MCP tools cannot set a schedule's thinking level, this connection can. Prompt, cadence and deletion stay in Paseo's schedule page or CLI; plugins cannot open that page, so a schedule's id is shown to find it there.
 
