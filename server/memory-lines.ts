@@ -5,6 +5,8 @@
 
 /** Lines of MEMORY.md a session loads at start. */
 export const INDEX_LINE_CAP = 200;
+/** Bytes of MEMORY.md a tidy-up keeps it under, so the index stays short lines rather than long ones. */
+export const INDEX_BYTE_CAP = 8 * 1024;
 /** The index a tidy-up aims for; past it, it may move out more than a fifth. */
 export const TARGET_FACTS = 60;
 /** New facts a tidy-up may add beyond the ones it merged away. */
@@ -13,7 +15,8 @@ export const MAX_NEW_FACTS = 6;
 export const MAX_FILED = 20;
 export const ARCHIVE = "archive";
 /** The how-to line a new bot's MEMORY.md starts with, not a fact. */
-export const INTRO = "One line per fact, newest first. Longer notes go in memory/<topic>.md.";
+export const INTRO = "One short line per fact, newest first. Details go in memory/<topic>.md.";
+const INTROS = new Set([INTRO, "One line per fact, newest first. Longer notes go in memory/<topic>.md."]);
 export const MEMORY_SEED = `# Memory\n\n${INTRO}\n`;
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SOURCE = " · from: ";
@@ -61,7 +64,7 @@ function insertNonFenceLine(openers: number[], at: number) {
 
 function factOf(raw: string): Fact | null {
   const plain = raw.trim();
-  if (plain === INTRO || NOT_A_FACT.test(plain) || FENCE.test(plain)) return null;
+  if (INTROS.has(plain) || NOT_A_FACT.test(plain) || FENCE.test(plain)) return null;
   const body = (FACT_LINE.exec(raw)?.[2] ?? plain).trim();
   if (!body) return null;
   const dated = DATED.exec(body);
@@ -94,6 +97,22 @@ export function facts(text: string): Fact[] {
 export function lineCount(text: string) {
   const t = text.trimEnd();
   return t ? t.split(/\r?\n/).length : 0;
+}
+
+/** UTF-8 bytes, as the byte cap counts them. */
+export const byteCount = (text: string) => Buffer.byteLength(text, "utf8");
+
+/** The first lines of MEMORY.md within both caps, and whether any were left out. */
+export function indexHead(text: string): { lines: string[]; cut: boolean } {
+  const all = text.trimEnd().split(/\r?\n/);
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const line of all) {
+    bytes += byteCount(line) + 1;
+    if (lines.length >= INDEX_LINE_CAP || bytes > INDEX_BYTE_CAP) break;
+    lines.push(line);
+  }
+  return { lines, cut: lines.length < all.length };
 }
 
 /** The facts `after` has that `before` hasn't, and the reverse, by their words; a `redated` fact counts as both. */

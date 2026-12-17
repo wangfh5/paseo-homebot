@@ -93,7 +93,7 @@ try {
     const marker = JSON.parse(readFileSync(`${home}/homebot.json`, "utf8"));
     writeFileSync(`${home}/homebot.json`, JSON.stringify({ ...marker, main: { ...marker.main, provider: PROVIDER, model: MODEL, modeId: PROVIDER === "antigravity" ? "full-access" : "auto" } }, null, 2));
     const seeded = readFileSync(`${home}/memory/MEMORY.md`, "utf8");
-    assert(seeded === "# Memory\n\nOne line per fact, newest first. Longer notes go in memory/<topic>.md.\n", `new bot's MEMORY.md: ${JSON.stringify(seeded)}`);
+    assert(seeded === "# Memory\n\nOne short line per fact, newest first. Details go in memory/<topic>.md.\n", `new bot's MEMORY.md: ${JSON.stringify(seeded)}`);
     writeFileSync(`${home}/memory/MEMORY.md`, SEED);
     await rpc("bot.new-main", { botId: bot.botId, flush: false });
     const main = await until("the new main", async () => {

@@ -310,22 +310,34 @@ export function traceFacts(before: ReadonlyMap<string, string>, after: ReadonlyM
   const srcExact = indexOf(srcAll);
   const moveCounts = new Map<string, number>();
   const lost: string[] = [];
-  const demoted: string[] = [];
+  const demotedItems: { it: Item; to: string }[] = [];
   for (const it of src) {
     const m = it.rel === MEMORY_FILE ? findMatch(it, dst, dstExact, it.rel) : findMatch(it, dstTopics, dstTopicsExact, it.rel);
     if (!m) {
       lost.push(`memory/${it.rel}: ${it.text}`);
       continue;
     }
-    if (it.rel === MEMORY_FILE && m.rel !== MEMORY_FILE) demoted.push(`${it.text} → memory/${m.rel}`);
+    if (it.rel === MEMORY_FILE && m.rel !== MEMORY_FILE) demotedItems.push({ it, to: m.rel });
     if (m.rel !== it.rel) {
       const k = `${it.rel}\0${m.rel}`;
       moveCounts.set(k, (moveCounts.get(k) ?? 0) + 1);
     }
   }
+  // A demoted line left behind as a summary (a MEMORY.md line pointing at the topic file that now holds it,
+  // at least half of whose words come from it) is still in the index: neither the summary nor the line is flagged.
+  const summarized = new Set<Item>();
+  const isSummary = (it: Item) => {
+    if (it.rel !== MEMORY_FILE) return false;
+    const words = [...tokenize(withoutPointers(it.text))];
+    const targets = pointersIn(it.text);
+    const of = demotedItems.filter((d) => targets.has(d.to) && words.filter((w) => d.it.tokens.has(w)).length * 2 >= words.length);
+    for (const d of of) summarized.add(d.it);
+    return words.length > 0 && of.length > 0;
+  };
   const unsourced: string[] = [];
   for (const it of dst) {
-    if (!it.bullet || it.rel === ARCHIVE_FILE || isNewPointerLine(it)) continue;
+    if (!it.bullet || it.rel === ARCHIVE_FILE) continue;
+    if (isSummary(it) || isNewPointerLine(it)) continue;
     if (!findMatch(it, srcAll, srcExact, it.rel)) unsourced.push(`memory/${it.rel}: ${it.text}`);
   }
   const moves = [...moveCounts]
@@ -334,6 +346,7 @@ export function traceFacts(before: ReadonlyMap<string, string>, after: ReadonlyM
       return { from, to, lines };
     })
     .sort((a, b) => b.lines - a.lines || a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+  const demoted = demotedItems.filter((d) => !summarized.has(d.it)).map((d) => `${d.it.text} → memory/${d.to}`);
   return { moves, lost, unsourced, demoted, total: src.length };
 }
 

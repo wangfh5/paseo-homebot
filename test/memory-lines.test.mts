@@ -1,7 +1,7 @@
 // node --test test/memory-lines.test.mts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply, changeFor, checkDraft, diff, fileLines, parseDraft, summaryOf, undoChange, withLines } from "../server/memory-lines.ts";
+import { INDEX_BYTE_CAP, INDEX_LINE_CAP, INTRO, apply, changeFor, checkDraft, diff, facts, fileLines, indexHead, parseDraft, summaryOf, undoChange, withLines } from "../server/memory-lines.ts";
 
 const MEMORY = `# Memory
 
@@ -138,4 +138,20 @@ One line per fact, newest first. Longer notes go in memory/<topic>.md.
   // Redating every fact is within the cap on lines taken out.
   const all = MEMORY.replace(/- 2026-12-0\d/g, "- 2026-12-07");
   assert.ok("plan" in checkDraft(MEMORY, draft(all)));
+});
+
+test("the old and new intro lines are not facts", () => {
+  const text = `# Memory\n\n${INTRO}\nOne line per fact, newest first. Longer notes go in memory/<topic>.md.\n- 2026-12-05 Owner prefers short replies.\n`;
+  assert.deepEqual(facts(text).map((f) => f.text), ["Owner prefers short replies."]);
+});
+
+test("indexHead cuts MEMORY.md at the line cap or the byte cap, whichever comes first", () => {
+  const short = Array.from({ length: INDEX_LINE_CAP + 5 }, (_, i) => `- 2026-12-01 Fact ${i}`).join("\n");
+  assert.equal(indexHead(short).lines.length, INDEX_LINE_CAP);
+  assert.ok(indexHead(short).cut);
+  const long = Array.from({ length: 40 }, (_, i) => `- 2026-12-01 Fact ${i} ${"x".repeat(400)}`).join("\n");
+  const head = indexHead(long);
+  assert.ok(head.cut && head.lines.length < 40);
+  assert.ok(Buffer.byteLength(head.lines.join("\n")) <= INDEX_BYTE_CAP);
+  assert.deepEqual(indexHead("# Memory\n- 2026-12-01 One fact.\n"), { lines: ["# Memory", "- 2026-12-01 One fact."], cut: false });
 });

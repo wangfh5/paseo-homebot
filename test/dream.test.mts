@@ -261,6 +261,41 @@ test("validateDream enforces hard safety rails: outside edits, concurrency, syml
     }
   }
 
+  // 4b. The same for bytes: over the byte cap refused; if already over it, must get smaller in bytes
+  {
+    const longLine = (i: number) => `- 2026-12-01 Fact ${i} ${"detail ".repeat(40)}`;
+    const home = makeHome();
+    const stageDir = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+    try {
+      const staging = prepareStaging(home, "bot-1", [], stageDir);
+      writeFileSync(join(staging.memoryDir, "MEMORY.md"), `${Array.from({ length: 40 }, (_, i) => longLine(i)).join("\n")}\n`);
+      const v = validateDream(home, staging);
+      assert.ok("refused" in v && v.refused === DREAM_FAILURES.memoryTooLong);
+    } finally {
+      cleanupStaging(stageDir);
+      rmSync(home, { recursive: true, force: true });
+    }
+
+    const home2 = makeHome();
+    const stageDir2 = mkdtempSync(join(tmpdir(), "homebot-stage-"));
+    try {
+      const big = Array.from({ length: 40 }, (_, i) => longLine(i));
+      writeFileSync(join(home2, "memory", "MEMORY.md"), `${big.join("\n")}\n`);
+      const staging = prepareStaging(home2, "bot-1", [], stageDir2);
+      // Unchanged (still over 8 KB) -> refused
+      let v = validateDream(home2, staging);
+      assert.ok("refused" in v && v.refused === DREAM_FAILURES.memoryNotShorter);
+      // Same line count, but one line demoted to a short summary -> fewer bytes -> accepted
+      const demoted = [...big.slice(0, 39), "- 2026-12-01 Fact 39 summary (memory/facts.md)."];
+      writeFileSync(join(staging.memoryDir, "MEMORY.md"), `${demoted.join("\n")}\n`);
+      v = validateDream(home2, staging);
+      assert.ok("result" in v && v.result.changed);
+    } finally {
+      cleanupStaging(stageDir2);
+      rmSync(home2, { recursive: true, force: true });
+    }
+  }
+
   // 5. Truncating archive.md refused
   {
     const home = makeHome();

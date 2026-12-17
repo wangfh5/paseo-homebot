@@ -133,7 +133,7 @@ mkdir -p .agents && mv skills .agents/skills    # adopt links .claude/skills to 
 ```
 
 1. In Paseo, the Bots "+" > Existing folder (or Command Center > "Adopt folder as bot…") > `~/Bots/<slug>`. To choose the harness or model, set `main.provider` (default `claude`) and `main.model` in the new `homebot.json` to ids Paseo lists, then `/newmain`; an unlisted id makes `/newmain` fail with a notification and keeps the current main.
-2. Ask the bot: "Reshape memory/MEMORY.md into the index-and-topics format shared by Orca and Claude Code: one line per entry linking a topic file in memory/, details in topic files with frontmatter. Keep every fact."
+2. Ask the bot: "Reshape memory/MEMORY.md into the index-and-topics format shared by Orca and Claude Code: one short dated line per fact, details in topic files in memory/. Keep every fact."
 3. Recreate Orca's scheduled jobs by hand with `paseo schedule create --cwd ~/Bots/<slug> …` as above.
 4. To let the bot start workers without asking each time, run `claude` once in the home and accept the trust dialog; Claude Code ignores the template's `permissions.allow` in an untrusted folder.
 
