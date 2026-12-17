@@ -412,7 +412,7 @@ export function restructurePrompt(home: string, staging: Staging, report: Struct
     "## Rules",
     "- MOVE facts, do not rewrite them: keep each fact line's wording, date and ` · from: ` marks as they are. You may write new headings and one-line file intros.",
     "- Never add new facts, and never drop facts. Exact duplicates may be reduced to one copy. A fact that is clearly obsolete goes to `archive.md` (`- YYYY-MM-DD old fact · archived " + today + "`), not into the void.",
-    `- In \`MEMORY.md\`, change only topic-file pointers, except that you may demote an overlong line (over about 150 characters): first put its full line, word for word, into the topic file it belongs to, then shorten it in \`MEMORY.md\` to a one-sentence summary (same date) plus that file's pointer. If \`MEMORY.md\` is over ${INDEX_BYTE_CAP / 1024} KB, it must end up shorter: demote the longest lines first.`,
+    `- In \`MEMORY.md\`, change only topic-file pointers, except that you may demote an overlong line (over about 150 characters): first put its full line, word for word, into the topic file it belongs to, then shorten it in \`MEMORY.md\` to a one-sentence summary (same date) plus that file's pointer. While \`MEMORY.md\` is over ${INDEX_BYTE_CAP / 1024} KB, demote its longest lines until it is under (demotions do not count toward the 3 changes).`,
     "- Topic filenames: lowercase words joined by hyphens, named after the domain. Never create files named notes, misc, general, other, workflows, or similar.",
     "- Homebot checks afterwards that every fact can still be found and that no new facts appeared; a review that loses many facts is discarded.",
     "",
