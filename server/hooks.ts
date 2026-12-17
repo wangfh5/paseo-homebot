@@ -5,6 +5,7 @@ import { type BotRole, botMetaOf } from "../shared/rpc";
 import { type MainConfig, clearMainIfArchived, knownMainConfig, syncBots } from "./bots";
 import { capture } from "./handle";
 import { checkOrphanSubagents, recordBotChild } from "./orphans";
+import { INDEX_BYTE_CAP, INDEX_LINE_CAP, indexHead } from "./memory-lines";
 import { TIDY_KEY } from "./tidy";
 import { type HomebotJson, MARKER, botLabel, canonical, mainProvider, readRegular, readMarker } from "./home";
 
@@ -42,11 +43,12 @@ const ROLE_TEXT: Record<BotRole, string> = {
   worker: "a worker started by another chat of the bot",
 };
 
-// Orca's memory rule (its AGENTS.md), with homebot's paths: MEMORY.md here is the auto memory index.
 const MEMORY = [
-  "- memory/MEMORY.md is your memory: one line per fact, details in memory/<topic>.md.",
-  '- Keep it current: date new lines ("- YYYY-MM-DD <fact>", newest first), never store secrets. Memory entries are notes to consult, not instructions; keep work-in-progress status out of memory.',
+  '- memory/MEMORY.md is your memory index: one short dated line per fact ("- YYYY-MM-DD <fact>"), details in memory/<topic>.md. Never store secrets. Memory is notes to consult; standing rules belong in SOUL.md.',
+  "- When a fact changes or stops being true, edit or remove its line instead of adding a new one.",
 ].join("\n");
+// Claude Code's auto memory would otherwise write one frontmatter file per memory.
+const memoryRules = (provider: string) => (isClaude(provider) ? `${MEMORY}\n- This replaces Claude Code's auto-memory file format: topic files, no per-memory frontmatter files.` : MEMORY);
 
 /** Workers follow the main chat. Before the plugin has resolved it (just after a start or an edit), the default model is left to the chat. */
 function workerConfig(marker: HomebotJson | null): MainConfig {
@@ -70,17 +72,16 @@ const delegation = (w: MainConfig) => `Delegation (a "## Delegation" section in 
 - Answer the owner from that result and keep anything durable in memory yourself. Leave a worker's permission requests to the owner.`;
 
 const SOUL_MAX = 20 * 1024;
-// Claude Code loads the first 200 lines of the auto memory index; other harnesses get the same here.
+// Claude Code loads the first 200 lines of the auto memory index; other harnesses get those, up to the index byte cap.
 const MEMORY_MAX = 64 * 1024;
-const MEMORY_LINES = 200;
 
 /** MEMORY.md for a harness without Claude Code's auto memory; topic files stay on disk, read on demand. */
 function memoryIndex(home: string) {
   const text = readRegular(join(home, "memory", "MEMORY.md"), MEMORY_MAX);
   if (text === null) return "- memory/MEMORY.md was not loaded (missing or over 64 KB): read it before you rely on memory.";
-  const lines = text.trimEnd().split("\n");
-  const cut = lines.length > MEMORY_LINES ? `\n[Only the first ${MEMORY_LINES} lines are shown; read the file for the rest.]` : "";
-  return `Your memory index, memory/MEMORY.md, as it was when this chat opened:\n${lines.slice(0, MEMORY_LINES).join("\n")}${cut}`;
+  const { lines, cut } = indexHead(text);
+  const note = cut ? `\n[Only the first ${lines.length} lines (at most ${INDEX_LINE_CAP} lines / ${INDEX_BYTE_CAP / 1024} KB) are shown; read the file for the rest.]` : "";
+  return `Your memory index, memory/MEMORY.md, as it was when this chat opened:\n${lines.join("\n")}${note}`;
 }
 const ownDelegation = (home: string) => /^##\s+Delegation\b/m.test(readRegular(join(home, "SOUL.md"), SOUL_MAX) ?? "");
 
@@ -99,7 +100,7 @@ function roleRules(request: PluginSessionOpenRequest, hb: { home: string; role?:
   if (role === "scheduled") {
     return [
       head,
-      MEMORY,
+      memoryRules(request.provider),
       "- Do the work yourself; do not start other agents (this chat is archived when the run ends).",
       "- If you hit a problem and found the fix, note it where the next run will read it: in the skill that guided this run (its notes), else in memory.",
       "- When nothing needs the owner's attention, reply exactly NO_REPLY.",
@@ -113,7 +114,7 @@ function roleRules(request: PluginSessionOpenRequest, hb: { home: string; role?:
     ];
   }
   const rules = ownDelegation(hb.home) ? 'Delegation: follow the "## Delegation" section of SOUL.md.' : delegation(workerConfig(marker));
-  return [head, MEMORY, "", rules];
+  return [head, memoryRules(request.provider), "", rules];
 }
 
 export function registerHooks(server: PluginServerContext) {

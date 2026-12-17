@@ -222,3 +222,21 @@ test("trace: a MEMORY.md fact that survives only in a topic file is reported as 
   assert.deepEqual(traceWarnings(t, after)?.demoted, t.demoted);
   assert.equal(traceRefusal(t), null);
 });
+
+test("trace: an overlong MEMORY.md line demoted to a summary + pointer is preserved, not lost, unsourced or demoted", () => {
+  const long = "- 2026-12-13 Paseo custom fork b854b754f runs 0.21.5 on Mac mini, ubuntu-ts and mba-ts, rebuilt by sync-upstream.sh with rerere replaying the import conflict.";
+  const before = new Map([["MEMORY.md", `# Memory\n${long}\n`], ["paseo-setup.md", "# Paseo setup\n- Daemon restarts with paseo restart.\n- Profiles live in config.json.\n"]]);
+  const after = new Map([
+    ["MEMORY.md", "# Memory\n- 2026-12-13 Paseo custom fork runs on all three hosts (`memory/paseo-setup.md`).\n"],
+    ["paseo-setup.md", `# Paseo setup\n- Daemon restarts with paseo restart.\n- Profiles live in config.json.\n## Custom fork\n${long}\n`],
+  ]);
+  const t = traceFacts(before, after);
+  assert.deepEqual([t.lost, t.unsourced, t.demoted], [[], [], []]);
+  assert.equal(traceRefusal(t), null);
+  assert.equal(traceWarnings(t, after), undefined);
+  // A summary with words the original never had is still a new claim.
+  const invented = new Map([...after, ["MEMORY.md", "# Memory\n- 2026-12-13 Owner wants Windows support for every plugin soon (`memory/paseo-setup.md`).\n"]]);
+  const u = traceFacts(before, invented);
+  assert.equal(u.unsourced.length, 1);
+  assert.equal(u.demoted.length, 1);
+});

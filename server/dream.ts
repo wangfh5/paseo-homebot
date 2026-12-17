@@ -6,7 +6,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type DiffCounts, diffCounts, groupMemoryDiff } from "../shared/memory-diff";
-import { ARCHIVE, type Change, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
+import { ARCHIVE, type Change, INDEX_BYTE_CAP, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, byteCount, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
 import { type FactMove, LOG_DIRS, type StructureReport, type StructureSignal, type TraceWarnings, signalText, structureReportText } from "./structure";
 
 export const TIDY_LOG = "tidy-log.md";
@@ -94,8 +94,8 @@ export const DREAM_FAILURES = {
   protectedPath: "The tidy-up attempted to write onto a symlinked or oversized file in memory/.",
   missingMemory: "The tidy-up left MEMORY.md missing or empty.",
   memoryTooBig: `MEMORY.md exceeded ${MAX_MEMORY_BYTES / 1024} KB.`,
-  memoryTooLong: `MEMORY.md would exceed ${INDEX_LINE_CAP} lines.`,
-  memoryNotShorter: `MEMORY.md stayed over ${INDEX_LINE_CAP} lines without getting shorter.`,
+  memoryTooLong: `MEMORY.md would exceed ${INDEX_LINE_CAP} lines or ${INDEX_BYTE_CAP / 1024} KB.`,
+  memoryNotShorter: `MEMORY.md stayed over ${INDEX_LINE_CAP} lines or ${INDEX_BYTE_CAP / 1024} KB without getting shorter.`,
   fileTooBig: `A file in memory/ exceeded ${MAX_FILE_BYTES / 1024} KB.`,
   archiveShrank: "The tidy-up deleted or truncated memory/archive.md.",
   logShrank: "The tidy-up truncated memory/tidy-log.md.",
@@ -352,7 +352,7 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
     "## Phase 2: Gather Recent Signal",
     "- Read the relevant chat files in `./chats/` (listed above and in `./chats/INDEX.md`).",
     "- Extract only high-signal durable knowledge: facts the owner stated, decisions made, preferences/rules established, lessons from owner corrections, and updates that contradict older memories.",
-    "- Ignore one-off troubleshooting noise, open questions, hypotheticals, work-in-progress tasks, anything from someone other than the owner, and NEVER store secrets, tokens, API keys, or passwords.",
+    "- Ignore one-off troubleshooting noise, open questions, hypotheticals, anything from someone other than the owner, and NEVER store secrets, tokens, API keys, or passwords.",
     "",
     "## Phase 3: Consolidate & Rewrite Topic Wikis",
     "- Merge new facts into topic files (`memory/<topic>.md`), deduplicating and rewriting the sections you touch so they read like clean, structured reference wikis rather than append-only logs.",
@@ -369,9 +369,11 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
     `- When retiring or replacing a meaningful dated fact, append a brief record to \`./memory/${ARCHIVE_FILE}\` (e.g. \`- YYYY-MM-DD ~~old fact~~ · replaced ${today}\` or \`- YYYY-MM-DD old fact · archived ${today}\`). Never delete or truncate existing entries in \`${ARCHIVE_FILE}\`.`,
     "",
     "## Phase 4: Prune & Index `MEMORY.md` + Audit Log",
-    `- Keep \`./memory/${MEMORY_FILE}\` a crisp top-level index of roughly ${TARGET_FACTS} facts or fewer, and STRICTLY at most ${INDEX_LINE_CAP} lines (if it started over ${INDEX_LINE_CAP} lines, make it strictly shorter).`,
-    `- Keep the header (\`# Memory\` + intro line), one concise fact per line (\`- YYYY-MM-DD <fact>\`, newest / most actively used near the top), and clear pointers to topic files (\`memory/<topic>.md\`).`,
-    `- Refresh the date to \`${today}\` and move near the top any existing fact that was actively used or reaffirmed in recent chats.`,
+    `- Keep \`./memory/${MEMORY_FILE}\` a crisp top-level index of roughly ${TARGET_FACTS} facts or fewer, and STRICTLY at most ${INDEX_LINE_CAP} lines and ${INDEX_BYTE_CAP / 1024} KB (if it started over either, make it strictly shorter on that measure).`,
+    `- Keep the header (\`# Memory\` + intro line), one short fact per line (\`- YYYY-MM-DD <fact>\`, newest / most actively used near the top), and clear pointers to topic files (\`memory/<topic>.md\`).`,
+    "- Keep each index line under about 150 characters: move versions, ids and multi-clause detail into the topic file and leave a one-sentence summary plus its pointer.",
+    "- State-like facts (versions, open PRs, deploy status): one line per subject ending in `(as of YYYY-MM-DD)`, rewritten in place when the state changes and removed once it is done.",
+    "- Move near the top any existing fact that was actively used or reaffirmed in recent chats, keeping its date: the date says when the fact became true.",
     "- Keep undated index/link lines (e.g. `- [Title](file.md) — note`) unless clearly obsolete; preserve existing ` · from: ` marks when keeping those lines.",
     `- ONLY if you made real changes to \`${MEMORY_FILE}\` or topic files, prepend a concise entry at the top of \`./memory/${TIDY_LOG}\` (\`## ${today} · <N> chats\` followed by 2–5 short bullets explaining what was added, merged/rewritten, or archived and why), keeping prior entries below it. If nothing needed changing, leave all files in \`./memory/\` untouched.`,
     "",
@@ -410,12 +412,12 @@ export function restructurePrompt(home: string, staging: Staging, report: Struct
     "## Rules",
     "- MOVE facts, do not rewrite them: keep each fact line's wording, date and ` · from: ` marks as they are. You may write new headings and one-line file intros.",
     "- Never add new facts, and never drop facts. Exact duplicates may be reduced to one copy. A fact that is clearly obsolete goes to `archive.md` (`- YYYY-MM-DD old fact · archived " + today + "`), not into the void.",
-    "- In `MEMORY.md`, change only topic-file pointers; keep every fact line otherwise as it is.",
+    `- In \`MEMORY.md\`, change only topic-file pointers, except that you may demote an overlong line (over about 150 characters): first put its full line, word for word, into the topic file it belongs to, then shorten it in \`MEMORY.md\` to a one-sentence summary (same date) plus that file's pointer. If \`MEMORY.md\` is over ${INDEX_BYTE_CAP / 1024} KB, it must end up shorter: demote the longest lines first.`,
     "- Topic filenames: lowercase words joined by hyphens, named after the domain. Never create files named notes, misc, general, other, workflows, or similar.",
     "- Homebot checks afterwards that every fact can still be found and that no new facts appeared; a review that loses many facts is discarded.",
     "",
     "## Log",
-    `If you changed anything, prepend an entry at the top of \`./memory/${TIDY_LOG}\` (keep prior entries below it): \`## ${today} · structure review\`, then one bullet per change (what moved where, and why), one bullet per flagged file you left alone (why it is fine as it is), and a \`Pending:\` bullet listing further changes you would suggest for a later review. If you changed nothing, leave every file untouched.`,
+    `If you changed anything, prepend an entry at the top of \`./memory/${TIDY_LOG}\` (keep prior entries below it): \`## ${today} · structure review\`, then one bullet per change (what moved where, and why), one bullet per flagged file you left alone (why it is fine as it is), and a \`Pending:\` bullet listing further changes you would suggest for a later review, plus state-like facts (versions, open PRs, deploy status) whose \`(as of YYYY-MM-DD)\` is more than 14 days old, to recheck, and rule-like entries (standing instructions on how to work) the owner might promote to SOUL.md (never edit SOUL.md yourself). If you changed nothing, leave every file untouched.`,
     "",
     "When finished, reply with a concise 1–3 sentence summary of the changes (or say that the structure is fine as it is).",
   ].join("\n");
@@ -540,11 +542,13 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
   if (facts(beforeMemory).length > 0 && facts(afterMemory).length === 0) {
     return { refused: DREAM_FAILURES.missingMemory };
   }
-  const beforeLineCount = lineCount(beforeMemory);
-  const afterLineCount = lineCount(afterMemory);
-  if (afterLineCount > INDEX_LINE_CAP) {
-    if (beforeLineCount <= INDEX_LINE_CAP) return { refused: DREAM_FAILURES.memoryTooLong };
-    if (afterLineCount >= beforeLineCount) return { refused: DREAM_FAILURES.memoryNotShorter };
+  // Lines and bytes alike: past a cap, an index that was within it is refused, one already over it must shrink.
+  for (const [measure, cap] of [[lineCount, INDEX_LINE_CAP], [byteCount, INDEX_BYTE_CAP]] as const) {
+    const after = measure(afterMemory);
+    if (after <= cap) continue;
+    const before = measure(beforeMemory);
+    if (before <= cap) return { refused: DREAM_FAILURES.memoryTooLong };
+    if (after >= before) return { refused: DREAM_FAILURES.memoryNotShorter };
   }
 
   // 7. Hard rails on append-oriented archive.md and tidy-log.md.
