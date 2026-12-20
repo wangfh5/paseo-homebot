@@ -629,3 +629,51 @@ test("a structure review entry in tidy-log.md gets its own title", () => {
   ensureTidyLog(before, candidate, { today: "2026-12-13", chats: 0, added: 0, removed: 0, files: [{ path: "x.md", status: "added" }], note: "", title: "structure review" });
   assert.match(candidate.get(TIDY_LOG) ?? "", /^## 2026-12-13 · structure review$/m);
 });
+
+test("over its cap from daytime chats (long CJK lines), the nightly tidy-up is told to demote and a demoting run is accepted", async () => {
+  const { traceFacts } = await import("../server/structure.ts");
+  const home = makeHome();
+  try {
+    // About 5 KB of short lines, then 11 long Chinese lines from daytime chats push it past 8 KB (CJK is 3 bytes a char).
+    const short = Array.from({ length: 70 }, (_, i) => `- 2026-12-01 Short fact number ${i} about the office (memory/hosts.md).`);
+    const long = Array.from({ length: 11 }, (_, i) => `- 2026-12-20 第${i}条：${"白天聊天写入的很长的中文事实，包含版本号、编号和多个分句细节，".repeat(3)}（memory/hosts.md）`);
+    const before = ["# Memory", "", "One short line per fact, newest first. Details go in memory/<topic>.md.", ...long, ...short, ""].join("\n");
+    writeFileSync(join(home, "memory", "MEMORY.md"), before);
+    assert.ok(Buffer.byteLength(before) > 8 * 1024);
+    const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
+
+    const prompt = dreamPrompt(home, staging, "2026-12-21");
+    assert.match(prompt, new RegExp(`over its cap right now: ${Buffer.byteLength(before)} bytes`));
+    assert.match(prompt, /demote its longest lines one by one, longest \(in bytes\) first, until it is under both caps/);
+    assert.match(prompt, /3 per CJK character/);
+
+    // The run merges one new fact, then demotes the long lines word for word into hosts.md, leaving short summaries.
+    const summaries = long.map((_, i) => `- 2026-12-20 第${i}条白天聊天事实（memory/hosts.md）`);
+    const after = ["# Memory", "", "One short line per fact, newest first. Details go in memory/<topic>.md.", "- 2026-12-21 Weekly report moved to Fridays.", ...summaries, ...short, ""].join("\n");
+    assert.ok(Buffer.byteLength(after) < 8 * 1024);
+    writeFileSync(join(staging.memoryDir, "MEMORY.md"), after);
+    writeFileSync(join(staging.memoryDir, "hosts.md"), `# Hosts\n- Mac mini runs Paseo.\n${long.join("\n")}\n`);
+    const v = validateDream(home, staging);
+    assert.ok("result" in v && v.result.changed);
+
+    // Fact conservation accepts such demotions: every long line is still found and each summary is recognized.
+    const trace = traceFacts(staging.beforeFiles, v.result.candidate);
+    assert.deepEqual(trace.lost, []);
+    assert.deepEqual(trace.demoted, []);
+    assert.deepEqual(trace.unsourced, ["memory/MEMORY.md: - 2026-12-21 Weekly report moved to Fridays."]);
+    cleanupStaging(staging.dir);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("the nightly prompt adds no demotion step while MEMORY.md is within its caps", () => {
+  const home = makeHome();
+  try {
+    const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
+    assert.doesNotMatch(dreamPrompt(home, staging, "2026-12-21"), /over its cap right now/);
+    cleanupStaging(staging.dir);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

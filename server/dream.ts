@@ -322,6 +322,10 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
   const memListing = staging.memoryList.length
     ? staging.memoryList.map((f) => `- memory/${f}`).join("\n")
     : "- memory/MEMORY.md (seed)";
+  const index = staging.beforeFiles.get(MEMORY_FILE) ?? MEMORY_SEED;
+  const indexBytes = byteCount(index);
+  const indexLines = lineCount(index);
+  const overCap = indexBytes > INDEX_BYTE_CAP || indexLines > INDEX_LINE_CAP;
 
   return [
     `AutoDream memory consolidation (today is ${today}).`,
@@ -371,7 +375,12 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
     "## Phase 4: Prune & Index `MEMORY.md` + Audit Log",
     `- Keep \`./memory/${MEMORY_FILE}\` a crisp top-level index of roughly ${TARGET_FACTS} facts or fewer, and STRICTLY at most ${INDEX_LINE_CAP} lines and ${INDEX_BYTE_CAP / 1024} KB (if it started over either, make it strictly shorter on that measure).`,
     `- Keep the header (\`# Memory\` + intro line), one short fact per line (\`- YYYY-MM-DD <fact>\`, newest / most actively used near the top), and clear pointers to topic files (\`memory/<topic>.md\`).`,
-    "- Keep each index line under about 150 characters: move versions, ids and multi-clause detail into the topic file and leave a one-sentence summary plus its pointer.",
+    "- Keep each index line under about 150 characters (about 60 for Chinese/CJK text: the cap counts UTF-8 bytes, 3 per CJK character): move versions, ids and multi-clause detail into the topic file and leave a one-sentence summary plus its pointer.",
+    ...(overCap
+      ? [
+          `- \`${MEMORY_FILE}\` is over its cap right now: ${indexBytes} bytes and ${indexLines} lines, against ${INDEX_BYTE_CAP} bytes and ${INDEX_LINE_CAP} lines. Bring it back under as your last step, after merging the new facts: demote its longest lines one by one, longest (in bytes) first, until it is under both caps. To demote a line, first put its full line, word for word, into the topic file it belongs to, then replace it in \`${MEMORY_FILE}\` with a one-sentence summary (same date) plus that file's pointer (\`memory/<topic>.md\`). A demotion moves a fact, it never drops one. If you cannot get under the cap, it must still end up smaller than it started, or the tidy-up is discarded.`,
+        ]
+      : []),
     "- State-like facts (versions, open PRs, deploy status): one line per subject ending in `(as of YYYY-MM-DD)`, rewritten in place when the state changes and removed once it is done.",
     "- Move near the top any existing fact that was actively used or reaffirmed in recent chats, keeping its date: the date says when the fact became true.",
     "- Keep undated index/link lines (e.g. `- [Title](file.md) — note`) unless clearly obsolete; preserve existing ` · from: ` marks when keeping those lines.",
