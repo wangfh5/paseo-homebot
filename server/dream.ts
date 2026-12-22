@@ -6,7 +6,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type DiffCounts, diffCounts, groupMemoryDiff } from "../shared/memory-diff";
-import { ARCHIVE, type Change, INDEX_BYTE_CAP, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, byteCount, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
+import { ARCHIVE, type Change, INDEX_BYTE_CAP, INDEX_BYTE_SOFT_CAP, INDEX_BYTE_TARGET, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, byteCount, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
 import { type FactMove, LOG_DIRS, type StructureReport, type StructureSignal, type TraceWarnings, signalText, structureReportText } from "./structure";
 
 export const TIDY_LOG = "tidy-log.md";
@@ -316,6 +316,9 @@ export function cleanupStaging(dir: string) {
   rmSync(dir, { recursive: true, force: true });
 }
 
+/** How to shorten `MEMORY.md` without dropping facts, shared by the nightly prompt and the follow-up turn. */
+const DEMOTE_STEPS = `Demote its longest lines one by one, longest (in bytes) first, until it is around ${INDEX_BYTE_TARGET} bytes and within ${INDEX_LINE_CAP} lines. To demote a line, first put its full line, word for word, into the topic file it belongs to (unless it is already there), then replace it in \`${MEMORY_FILE}\` with a one-sentence summary (same date) plus that file's pointer (\`memory/<topic>.md\`). A demotion moves a fact, it never drops one.`;
+
 /** Four-phase AutoDream prompt tailored for isolated `./memory/` + `./chats/` consolidation. */
 export function dreamPrompt(home: string, staging: Staging, today: string, signals: readonly StructureSignal[] = []): string {
   const soul = (readUtf8(join(home, "SOUL.md")) ?? "").trim().slice(0, SOUL_PREVIEW_CHARS);
@@ -325,7 +328,7 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
   const index = staging.beforeFiles.get(MEMORY_FILE) ?? MEMORY_SEED;
   const indexBytes = byteCount(index);
   const indexLines = lineCount(index);
-  const overCap = indexBytes > INDEX_BYTE_CAP || indexLines > INDEX_LINE_CAP;
+  const nearCap = indexBytes > INDEX_BYTE_SOFT_CAP || indexLines > INDEX_LINE_CAP;
 
   return [
     `AutoDream memory consolidation (today is ${today}).`,
@@ -376,9 +379,10 @@ export function dreamPrompt(home: string, staging: Staging, today: string, signa
     `- Keep \`./memory/${MEMORY_FILE}\` a crisp top-level index of roughly ${TARGET_FACTS} facts or fewer, and STRICTLY at most ${INDEX_LINE_CAP} lines and ${INDEX_BYTE_CAP / 1024} KB (if it started over either, make it strictly shorter on that measure).`,
     `- Keep the header (\`# Memory\` + intro line), one short fact per line (\`- YYYY-MM-DD <fact>\`, newest / most actively used near the top), and clear pointers to topic files (\`memory/<topic>.md\`).`,
     "- Keep each index line under about 150 characters (about 60 for Chinese/CJK text: the cap counts UTF-8 bytes, 3 per CJK character): move versions, ids and multi-clause detail into the topic file and leave a one-sentence summary plus its pointer.",
-    ...(overCap
+    `- \`${MEMORY_FILE}\` is ${indexBytes} bytes and ${indexLines} lines right now. You cannot measure it yourself; Homebot measures it after your turn.`,
+    ...(nearCap
       ? [
-          `- \`${MEMORY_FILE}\` is over its cap right now: ${indexBytes} bytes and ${indexLines} lines, against ${INDEX_BYTE_CAP} bytes and ${INDEX_LINE_CAP} lines. Bring it back under as your last step, after merging the new facts: demote its longest lines one by one, longest (in bytes) first, until it is under both caps. To demote a line, first put its full line, word for word, into the topic file it belongs to, then replace it in \`${MEMORY_FILE}\` with a one-sentence summary (same date) plus that file's pointer (\`memory/<topic>.md\`). A demotion moves a fact, it never drops one. If you cannot get under the cap, it must still end up smaller than it started, or the tidy-up is discarded.`,
+          `- That is near or over the cap, so shorten it as your last step, after merging the new facts and even if the chats brought nothing new. ${DEMOTE_STEPS}`,
         ]
       : []),
     "- State-like facts (versions, open PRs, deploy status): one line per subject ending in `(as of YYYY-MM-DD)`, rewritten in place when the state changes and removed once it is done.",
@@ -637,6 +641,21 @@ export function validateDream(home: string, staging: Staging): { result: DreamVa
       dropped,
     },
   };
+}
+
+/** The follow-up turn for a run whose only problem is `MEMORY.md`'s size, which the agent cannot measure itself; else null. */
+export function oversizePrompt(home: string, staging: Staging): string | null {
+  const validated = validateDream(home, staging);
+  if (!("refused" in validated)) return null;
+  if (validated.refused !== DREAM_FAILURES.memoryTooLong && validated.refused !== DREAM_FAILURES.memoryNotShorter) return null;
+  const index = readUtf8(join(staging.memoryDir, MEMORY_FILE)) ?? "";
+  return [
+    `Homebot measured \`./memory/${MEMORY_FILE}\` after your turn: ${byteCount(index)} bytes and ${lineCount(index)} lines, against a cap of ${INDEX_BYTE_CAP} bytes and ${INDEX_LINE_CAP} lines. As it is, all of your changes would be discarded.`,
+    "",
+    `${DEMOTE_STEPS} Change nothing else, except the entry you wrote in \`./memory/${TIDY_LOG}\` if it no longer matches. The same boundaries apply: file tools only, inside \`./memory/\`.`,
+    "",
+    "When finished, reply with a concise 1–3 sentence summary of the whole run, not only of this step.",
+  ].join("\n");
 }
 
 /** Extracts a concise human-readable note (1-2 sentences) from the agent's final reply. */

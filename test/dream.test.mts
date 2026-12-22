@@ -33,6 +33,7 @@ const {
   hashMemoryTree,
   listChanges,
   migrateLegacyHistory,
+  oversizePrompt,
   prepareStaging,
   pruneChanges,
   readChangeRecord,
@@ -43,6 +44,7 @@ const {
   syncMemoryTree,
   validateDream,
 } = await import("../server/dream.ts");
+const { runDreamAgent } = await import("../server/tidy.ts");
 
 function makeHome() {
   const home = mkdtempSync(join(tmpdir(), "homebot-dream-test-"));
@@ -643,8 +645,8 @@ test("over its cap from daytime chats (long CJK lines), the nightly tidy-up is t
     const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
 
     const prompt = dreamPrompt(home, staging, "2026-12-21");
-    assert.match(prompt, new RegExp(`over its cap right now: ${Buffer.byteLength(before)} bytes`));
-    assert.match(prompt, /demote its longest lines one by one, longest \(in bytes\) first, until it is under both caps/);
+    assert.match(prompt, new RegExp(`is ${Buffer.byteLength(before)} bytes and`));
+    assert.match(prompt, /Demote its longest lines one by one, longest \(in bytes\) first, until it is around 6656 bytes/);
     assert.match(prompt, /3 per CJK character/);
 
     // The run merges one new fact, then demotes the long lines word for word into hosts.md, leaving short summaries.
@@ -667,11 +669,87 @@ test("over its cap from daytime chats (long CJK lines), the nightly tidy-up is t
   }
 });
 
-test("the nightly prompt adds no demotion step while MEMORY.md is within its caps", () => {
+test("the nightly prompt adds no demotion step while MEMORY.md is well within its caps", () => {
   const home = makeHome();
   try {
     const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
-    assert.doesNotMatch(dreamPrompt(home, staging, "2026-12-21"), /over its cap right now/);
+    assert.doesNotMatch(dreamPrompt(home, staging, "2026-12-21"), /near or over the cap/);
+    cleanupStaging(staging.dir);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+/** A `MEMORY.md` of exactly `bytes` bytes. */
+function indexOf(bytes: number) {
+  const head = "# Memory\n\nOne short line per fact, newest first. Details go in memory/<topic>.md.\n";
+  const line = (i: number) => `- 2026-12-01 Short fact number ${i} about the office (memory/hosts.md).\n`;
+  let text = head;
+  for (let i = 100; Buffer.byteLength(text) + 200 < bytes; i++) text += line(i);
+  const last = "- 2026-12-01 Padding ";
+  return `${text}${last}${"x".repeat(bytes - Buffer.byteLength(text) - last.length - 1)}\n`;
+}
+
+test("just under its cap, the nightly prompt already asks to shorten MEMORY.md", () => {
+  const home = makeHome();
+  try {
+    writeFileSync(join(home, "memory", "MEMORY.md"), indexOf(8179));
+    const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
+    const prompt = dreamPrompt(home, staging, "2026-12-22");
+    assert.match(prompt, /is 8179 bytes and/);
+    assert.match(prompt, /near or over the cap/);
+    cleanupStaging(staging.dir);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a run that leaves MEMORY.md too big gets exactly one more turn from the same agent, before it is archived", async () => {
+  for (const { sizes, calls, refused } of [
+    { sizes: [8216, 6600], calls: ["run", "run", "archive"], refused: undefined },
+    { sizes: [8216, 8200], calls: ["run", "run", "archive"], refused: DREAM_FAILURES.memoryTooLong },
+    { sizes: [8100], calls: ["run", "archive"], refused: undefined },
+  ]) {
+    const home = makeHome();
+    try {
+      writeFileSync(join(home, "homebot.json"), JSON.stringify({ homebot: 1, id: "b_00000000-0000-4000-8000-000000000001", name: "Bot", main: { provider: "claude", model: "claude-opus-5-5", modeId: "auto" } }));
+      writeFileSync(join(home, "memory", "MEMORY.md"), indexOf(8179));
+      const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
+      const seen: string[] = [];
+      const prompts: string[] = [];
+      const agent = {
+        workspaceId: undefined,
+        run: async (text: string) => {
+          seen.push("run");
+          writeFileSync(join(staging.memoryDir, "MEMORY.md"), indexOf(sizes[prompts.length]));
+          prompts.push(text);
+          return { status: "idle", lastMessage: `reply ${prompts.length}` };
+        },
+        archive: async () => void seen.push("archive"),
+      };
+      const paseo = { agents: { create: async () => agent }, providers: { listModels: async () => ({ models: [{ id: "claude-opus-5-5" }] }), listModes: async () => ({ modes: [{ id: "auto" }] }) } } as never;
+      const reply = await runDreamAgent(paseo, "bot-1", home, staging.dir, "tidy", () => oversizePrompt(home, staging));
+      assert.deepEqual(seen, calls);
+      assert.equal(reply, `reply ${sizes.length}`);
+      if (sizes.length > 1) assert.match(prompts[1], /8216 bytes and \d+ lines, against a cap of 8192 bytes/);
+      const v = validateDream(home, staging);
+      assert.equal("refused" in v ? v.refused : undefined, refused);
+      cleanupStaging(staging.dir);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a run refused for anything but MEMORY.md's size gets no follow-up turn", () => {
+  const home = makeHome();
+  try {
+    const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
+    writeFileSync(join(staging.memoryDir, "MEMORY.md"), indexOf(8216));
+    assert.ok(oversizePrompt(home, staging));
+    // The live memory changed meanwhile: that refusal comes first, and the agent cannot fix it.
+    writeFileSync(join(home, "memory", "hosts.md"), "# Hosts\n- Changed by a chat.\n");
+    assert.equal(oversizePrompt(home, staging), null);
     cleanupStaging(staging.dir);
   } finally {
     rmSync(home, { recursive: true, force: true });
