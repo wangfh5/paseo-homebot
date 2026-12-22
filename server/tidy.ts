@@ -28,6 +28,7 @@ import {
   hashMemoryTree,
   listChanges,
   migrateLegacyHistory,
+  oversizePrompt,
   prepareStaging,
   pruneChanges,
   readChangeRecord,
@@ -288,8 +289,11 @@ async function dreamConfig(paseo: PaseoApi, marker: HomebotJson) {
   }
 }
 
-/** Runs the AutoDream background agent inside the isolated staging directory and archives it afterwards. */
-async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagingDir: string, prompt: string, review = false) {
+/**
+ * Runs the AutoDream background agent inside the isolated staging directory and archives it afterwards.
+ * `followUp` checks its work while the agent still has its context: a prompt it returns is sent once, as a second turn.
+ */
+export async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagingDir: string, prompt: string, followUp: () => string | null, review = false) {
   const label = review ? "structure review" : "tidy-up";
   const marker = readMarker(home);
   if (!marker) throw new Failed("homebot.json is missing or invalid.");
@@ -307,10 +311,16 @@ async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagi
     throw new Failed(`The ${label} could not start: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
-    const result = await agent.run(prompt, { timeoutMs: RUN_LIMIT_MS });
-    if (result.status === "timeout") throw new Failed(`The ${label} ran past its ${RUN_LIMIT_MS / 60_000} minutes.`);
-    if (result.status !== "idle") throw new Failed(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
-    return result.lastMessage ?? "";
+    const deadline = Date.now() + RUN_LIMIT_MS;
+    const turn = async (text: string) => {
+      const result = await agent.run(text, { timeoutMs: Math.max(1, deadline - Date.now()) });
+      if (result.status === "timeout") throw new Failed(`The ${label} ran past its ${RUN_LIMIT_MS / 60_000} minutes.`);
+      if (result.status !== "idle") throw new Failed(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
+      return result.lastMessage ?? "";
+    };
+    const reply = await turn(prompt);
+    const more = followUp();
+    return more ? (await turn(more)) || reply : reply;
   } finally {
     const workspaceId = agent.workspaceId;
     await agent.archive().catch((error) => console.error("[homebot] tidy-up archive failed:", String(error)));
@@ -364,7 +374,8 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"],
     const today = dateOf(startedAt);
     const report = scanStructure(staging.beforeFiles);
     const prompt = review ? restructurePrompt(home, staging, report, today) : dreamPrompt(home, staging, today, report.signals);
-    const reply = await runDreamAgent(paseo, botId, home, staging.dir, prompt, review);
+    const staged = staging;
+    const reply = await runDreamAgent(paseo, botId, home, staged.dir, prompt, () => oversizePrompt(home, staged), review);
     const validated = validateDream(home, staging);
     if ("refused" in validated) throw new Failed(validated.refused);
     const { result } = validated;

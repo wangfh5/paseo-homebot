@@ -7,6 +7,10 @@
 export const INDEX_LINE_CAP = 200;
 /** Bytes of MEMORY.md a tidy-up keeps it under, so the index stays short lines rather than long ones. */
 export const INDEX_BYTE_CAP = 8 * 1024;
+/** From this size on, the nightly tidy-up is asked to shorten the index, before a small edit can push it past the cap. */
+export const INDEX_BYTE_SOFT_CAP = 7 * 1024;
+/** What it is asked to shorten the index to, leaving room for the next days' facts. */
+export const INDEX_BYTE_TARGET = 6.5 * 1024;
 /** The index a tidy-up aims for; past it, it may move out more than a fifth. */
 export const TARGET_FACTS = 60;
 /** New facts a tidy-up may add beyond the ones it merged away. */
