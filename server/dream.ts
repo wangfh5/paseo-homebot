@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { type DiffCounts, diffCounts, groupMemoryDiff } from "../shared/memory-diff";
 import { ARCHIVE, type Change, INDEX_BYTE_CAP, INDEX_BYTE_SOFT_CAP, INDEX_BYTE_TARGET, INDEX_LINE_CAP, MEMORY_SEED, TARGET_FACTS, byteCount, dateOf, diff, facts, lineCount, looksSecret } from "./memory-lines";
 import { type FactMove, LOG_DIRS, type StructureReport, type StructureSignal, type TraceWarnings, signalText, structureReportText } from "./structure";
@@ -40,6 +40,9 @@ export interface LiveMemoryScan {
 }
 
 export interface Staging {
+  /** The per-bot folder, removed as a whole. */
+  root: string;
+  /** The agent's cwd, inside `root`. */
   dir: string;
   memoryDir: string;
   chatsDir: string;
@@ -244,7 +247,7 @@ const slugOf = (title: string | null, index: number) => {
   return `${String(index + 1).padStart(2, "0")}-${s || "chat"}.md`;
 };
 
-/** Stable per-bot staging directory under os.tmpdir() (owner-only 0700) so Paseo reuses one background folder. */
+/** Stable per-bot staging root under os.tmpdir(), in an owner-only (0700) base folder. */
 export function stagingDirOf(botId: string) {
   const safe = botId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "bot";
   const uid = process.getuid?.();
@@ -262,8 +265,10 @@ export function stagingDirOf(botId: string) {
  * Builds an isolated AutoDream staging workspace containing a full copy of `<home>/memory/`
  * and exported read-only transcripts under `chats/`.
  */
-export function prepareStaging(home: string, botId: string, chats: DreamChat[], dir = stagingDirOf(botId)): Staging {
-  rmSync(dir, { recursive: true, force: true });
+export function prepareStaging(home: string, botId: string, chats: DreamChat[], root = stagingDirOf(botId)): Staging {
+  cleanupStaging(root);
+  // Memory tools name a project after the cwd's last segment: the bot's folder name groups these runs with the bot.
+  const dir = join(root, basename(home));
   const memoryDir = join(dir, "memory");
   const chatsDir = join(dir, "chats");
   mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
@@ -309,11 +314,11 @@ export function prepareStaging(home: string, botId: string, chats: DreamChat[], 
   writeFileSync(join(chatsDir, "INDEX.md"), chatIndex, "utf8");
 
   const memoryList = [...beforeFiles.keys()].sort();
-  return { dir, memoryDir, chatsDir, beforeFiles, beforeHashes, skippedPaths, homeGuard, chatCount: writtenChats, chatIndex, memoryList };
+  return { root, dir, memoryDir, chatsDir, beforeFiles, beforeHashes, skippedPaths, homeGuard, chatCount: writtenChats, chatIndex, memoryList };
 }
 
-export function cleanupStaging(dir: string) {
-  rmSync(dir, { recursive: true, force: true });
+export function cleanupStaging(root: string) {
+  rmSync(root, { recursive: true, force: true });
 }
 
 /** How to shorten `MEMORY.md` without dropping facts, shared by the nightly prompt and the follow-up turn. */
