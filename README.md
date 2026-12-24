@@ -170,6 +170,13 @@ The web app is then at `http://127.0.0.1:6951/`. Put test bot homes in a temp fo
 
 After a source edit: `npm run typecheck && p plugin reload homebot`.
 
+UI check, after a change in `client/` (the automated tests do not render the UI). In that web app, open each screen you changed and:
+
+- hover, open and close its menus and modals: nothing should flicker or shift;
+- compare spacing, dividers and button sizes with the rows around it;
+- repeat at phone width (about 390 px);
+- attach screenshots of both widths to the PR.
+
 ## License
 
 [MIT](LICENSE). The memory tidy-up is ported from [Orca](https://github.com/stablyai/orca) (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
