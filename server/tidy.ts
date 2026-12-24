@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { diffCounts, groupMemoryDiff } from "../shared/memory-diff";
 import { botMetaOf } from "../shared/rpc";
 import type { TidyHistoryRow, TidyStatus, TidySummary } from "../shared/rpc";
-import { FLUSH_PROMPT, listWorkspaces, mainConfig } from "./bots";
+import { FLUSH_PROMPT, findBot, listWorkspaces, mainConfig } from "./bots";
 import {
   type ChangeRecord,
   DREAM_CHATS,
@@ -290,43 +290,49 @@ async function dreamConfig(paseo: PaseoApi, marker: HomebotJson) {
 }
 
 /**
- * Runs the AutoDream background agent inside the isolated staging directory and archives it afterwards.
+ * Runs the AutoDream background agent inside the isolated staging directory, in a background workspace of its own,
+ * and archives both afterwards.
  * `followUp` checks its work while the agent still has its context: a prompt it returns is sent once, as a second turn.
  */
 export async function runDreamAgent(paseo: PaseoApi, botId: string, home: string, stagingDir: string, prompt: string, followUp: () => string | null, review = false) {
   const label = review ? "structure review" : "tidy-up";
   const marker = readMarker(home);
   if (!marker) throw new Failed("homebot.json is missing or invalid.");
-  let agent;
+  const title = review ? "Structure review" : "Tidy-up";
+  const notStarted = (error: unknown) => new Failed(`The ${label} could not start: ${error instanceof Error ? error.message : String(error)}`);
+  let config, workspace;
   try {
-    agent = await paseo.agents.create({
-      config: await dreamConfig(paseo, marker),
-      cwd: stagingDir,
-      title: review ? "Structure review" : "Tidy-up",
-      background: true,
-      labels: { [TIDY_LABEL]: botId },
-      metadata: { [TIDY_KEY]: botId },
-    });
+    config = await dreamConfig(paseo, marker);
+    // In the bot's own project: without a projectId, Paseo registers the staging folder as a project that outlives
+    // the run. A bot workspace without a project falls back to that, rather than going without its tidy-up.
+    const projectId = (await findBot(paseo, botId)).ws.projectId || undefined;
+    workspace = await paseo.workspaces.create({ source: { kind: "directory", path: stagingDir, projectId }, title, background: true });
   } catch (error) {
-    throw new Failed(`The ${label} could not start: ${error instanceof Error ? error.message : String(error)}`);
+    throw notStarted(error);
   }
   try {
-    const deadline = Date.now() + RUN_LIMIT_MS;
-    const turn = async (text: string) => {
-      const result = await agent.run(text, { timeoutMs: Math.max(1, deadline - Date.now()) });
-      if (result.status === "timeout") throw new Failed(`The ${label} ran past its ${RUN_LIMIT_MS / 60_000} minutes.`);
-      if (result.status !== "idle") throw new Failed(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
-      return result.lastMessage ?? "";
-    };
-    const reply = await turn(prompt);
-    const more = followUp();
-    return more ? (await turn(more)) || reply : reply;
+    const agent = await workspace.agents
+      .create({ config, title, background: true, labels: { [TIDY_LABEL]: botId }, metadata: { [TIDY_KEY]: botId } })
+      .catch((error) => {
+        throw notStarted(error);
+      });
+    try {
+      const deadline = Date.now() + RUN_LIMIT_MS;
+      const turn = async (text: string) => {
+        const result = await agent.run(text, { timeoutMs: Math.max(1, deadline - Date.now()) });
+        if (result.status === "timeout") throw new Failed(`The ${label} ran past its ${RUN_LIMIT_MS / 60_000} minutes.`);
+        if (result.status !== "idle") throw new Failed(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
+        return result.lastMessage ?? "";
+      };
+      const reply = await turn(prompt);
+      const more = followUp();
+      return more ? (await turn(more)) || reply : reply;
+    } finally {
+      await agent.archive().catch((error) => console.error("[homebot] tidy-up archive failed:", String(error)));
+    }
   } finally {
-    const workspaceId = agent.workspaceId;
-    await agent.archive().catch((error) => console.error("[homebot] tidy-up archive failed:", String(error)));
-    // Paseo gives a background agent its own background workspace in the staging project: archive it too.
-    const ws = workspaceId ? await paseo.workspaces.ref(workspaceId).refresh().catch(() => null) : null;
-    if (ws && ws.background && !botMetaOf(ws.metadata) && !ws.archivingAt) await paseo.workspaces.archive(workspaceId!).catch(() => {});
+    const { error } = await workspace.archive().catch((error) => ({ error: String(error) }));
+    if (error) console.error("[homebot] tidy-up workspace archive failed:", error);
   }
 }
 
@@ -453,7 +459,7 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"],
       ? { error: `The host slept during the ${label}; it tries again.`, asleep: true }
       : { error: message, ...(isTransientConcurrent ? { asleep: true } : {}) };
   } finally {
-    if (staging) cleanupStaging(staging.dir);
+    if (staging) cleanupStaging(staging.root);
   }
   const state2 = updateState(home, botId, (s) => {
     const r = s.runs.find((x) => x.id === run.id);

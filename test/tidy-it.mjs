@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,6 +51,22 @@ let client, paseo, bot, home;
 const rpc = (method, input = {}) => client.invokePluginRpc("homebot", method, input);
 const status = () => rpc("bot.tidy.status", { botId: bot.botId });
 const history = () => rpc("bot.tidy.history", { botId: bot.botId });
+/** The run's workspace: in the bot's project, background, archived; and no project was registered for staging. */
+async function checkPlacement(title) {
+  const { entries } = await paseo.agents.list({ filter: { includeArchived: true, includeBackground: true }, page: { limit: 200 } });
+  const agent = entries.map((e) => e.agent).find((a) => a.labels?.["homebot.tidy"] === bot.botId && a.title === title);
+  assert(agent?.archivedAt, `no archived "${title}" agent`);
+  // The daemon's own registry (renamed after 0.19): the API lists no archived workspace.
+  const file = ["workspaces.v2.json", "workspaces.json"].map((f) => `${PH}/projects/${f}`).find(existsSync);
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  const [run, own] = [agent.workspaceId, bot.workspaceId].map((id) => stored.find((w) => w.workspaceId === id));
+  const projects = cli(["project", "ls", "--json"]);
+  console.log(`   ${title}: cwd ${agent.cwd}, project ${run.projectId} (bot's: ${own.projectId}), workspace archived ${run.archivedAt}\n   project ls: ${projects.replace(/\s+/g, " ")}`);
+  assert(agent.cwd.includes("homebot-dream-") && agent.cwd.endsWith(`/${bot.botId}/${basename(home)}`), `not in the staging folder: ${agent.cwd}`);
+  assert(run !== own && run.background && run.archivedAt, `the run's workspace: ${JSON.stringify(run)}`);
+  assert(run.projectId === own.projectId, "the run's workspace is not in the bot's project");
+  assert(JSON.parse(projects).length === 1 && !projects.includes("homebot-dream"), "a project was left for the staging folder");
+}
 const memory = () => readFileSync(`${home}/memory/MEMORY.md`, "utf8");
 
 const SEED = `# Memory
@@ -81,6 +97,7 @@ try {
   writeFileSync(`${PH}/config.json`, JSON.stringify({ pluginsEnabled: true, daemon: { listen: `127.0.0.1:${port}` } }));
   cli(["daemon", "start"]);
   cli(["plugin", "install", PLUGIN]);
+  console.log("paseo", JSON.parse(cli(["daemon", "status", "--json"])).daemonVersion);
   const { DaemonClient } = await import(`${CLIENT}/daemon-client.js`);
   const { createPaseoApi } = await import(`${CLIENT}/index.js`);
   client = new DaemonClient({ url: `ws://127.0.0.1:${port}/ws`, clientId: `hb-tidy-it-${Date.now()}`, clientType: "cli" });
@@ -133,16 +150,13 @@ try {
     console.log("   lastRun:", JSON.stringify(s.lastRun), "\n   last:", JSON.stringify(s.last));
     console.log(memory().replace(/^/gm, "   | "));
     // The run's own conversation: in isolated staging cwd (outside home), background, archived, labelled, not a bot chat.
+    await checkPlacement("Tidy-up");
     const { entries } = await paseo.agents.list({ filter: { includeArchived: true, includeBackground: true }, page: { limit: 200 } });
     tidyAgent = entries.map((e) => e.agent).find((a) => a.labels?.["homebot.tidy"] === bot.botId);
     assert(tidyAgent, `no tidy-up agent among ${entries.length}: ${JSON.stringify(entries.map((e) => [e.agent.title, e.agent.labels]))}`);
     assert(tidyAgent.archivedAt, "the tidy-up agent was not archived");
     assert(!tidyAgent.metadata?.homebot && tidyAgent.metadata?.homebotTidy === bot.botId, `tidy-up stamped as a bot chat: ${JSON.stringify(tidyAgent.metadata)}`);
     assert(tidyAgent.cwd !== home && tidyAgent.cwd.includes("homebot-dream"), `tidy-up not in staging dir: ${tidyAgent.cwd}`);
-    if (tidyAgent.workspaceId !== bot.workspaceId) {
-      const ws = await paseo.workspaces.ref(tidyAgent.workspaceId).refresh().catch(() => null);
-      assert(!ws || ws.archivingAt, `the tidy-up's own workspace was left: ${JSON.stringify(ws && { background: ws.background, archivingAt: ws.archivingAt })}`);
-    }
     const timeline = (await paseo.agents.ref(tidyAgent.id).timeline.refetch({ direction: "tail", limit: 200 })).entries;
     assert(timeline.some((e) => e.item.type === "tool_call"), "the AutoDream run did not use file tools");
     assert(!s.lastRun.error, `run failed: ${s.lastRun.error}`);
@@ -224,6 +238,7 @@ try {
       const st = await status();
       return !st.running && st.structure.lastRun && st.structure.lastRun.at > Date.now() - 15 * 60_000 && st;
     }, 11 * 60_000);
+    await checkPlacement("Structure review");
     assert(!s.structure.lastRun.error, `review failed: ${s.structure.lastRun.error}`);
     assert(s.structure.lastRun.changed, "review changed nothing");
     const files = readdirSync(`${home}/memory`, { recursive: true }).filter((f) => f.endsWith(".md"));

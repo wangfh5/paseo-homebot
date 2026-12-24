@@ -1,9 +1,9 @@
 // node --test test/dream.test.mts
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
 registerHooks({
@@ -41,6 +41,7 @@ const {
   restoreChange,
   restructurePrompt,
   saveBeforeSnapshot,
+  stagingDirOf,
   syncMemoryTree,
   validateDream,
 } = await import("../server/dream.ts");
@@ -619,7 +620,7 @@ test("structure review prompt carries the report, the 3-change limit and the mov
     const nightly = dreamPrompt(home, staging, "2026-12-13", report.signals);
     assert.match(nightly, /already broad; do not add facts from a new domain/);
     assert.match(nightly, /memory\/misc\.md — catch-all/);
-    cleanupStaging(staging.dir);
+    cleanupStaging(staging.root);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -663,7 +664,7 @@ test("over its cap from daytime chats (long CJK lines), the nightly tidy-up is t
     assert.deepEqual(trace.lost, []);
     assert.deepEqual(trace.demoted, []);
     assert.deepEqual(trace.unsourced, ["memory/MEMORY.md: - 2026-12-21 Weekly report moved to Fridays."]);
-    cleanupStaging(staging.dir);
+    cleanupStaging(staging.root);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -674,7 +675,7 @@ test("the nightly prompt adds no demotion step while MEMORY.md is well within it
   try {
     const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
     assert.doesNotMatch(dreamPrompt(home, staging, "2026-12-21"), /near or over the cap/);
-    cleanupStaging(staging.dir);
+    cleanupStaging(staging.root);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -698,7 +699,79 @@ test("just under its cap, the nightly prompt already asks to shorten MEMORY.md",
     const prompt = dreamPrompt(home, staging, "2026-12-22");
     assert.match(prompt, /is 8179 bytes and/);
     assert.match(prompt, /near or over the cap/);
-    cleanupStaging(staging.dir);
+    cleanupStaging(staging.root);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const BOT_ID = "b_00000000-0000-4000-8000-000000000001";
+
+/** A Paseo with one bot workspace in `projectId`; `created` collects what the run asks for, `seen` the calls in order. */
+function fakePaseo(projectId: string | null, seen: string[], agent: object | Error) {
+  const created: { workspace?: any; agent?: any } = {};
+  const paseo = {
+    workspaces: {
+      list: async () => ({ entries: [{ id: "ws-bot", projectId, metadata: { homebot: { botId: BOT_ID, home: "/bots/bot" } } }], pageInfo: { nextCursor: null } }),
+      create: async (options: object) => {
+        created.workspace = options;
+        return {
+          agents: {
+            create: async (o: object) => {
+              created.agent = o;
+              if (agent instanceof Error) throw agent;
+              return agent;
+            },
+          },
+          archive: async () => {
+            seen.push("archive workspace");
+            return { error: null };
+          },
+        };
+      },
+    },
+    providers: { listModels: async () => ({ models: [{ id: "claude-opus-5-5" }] }), listModes: async () => ({ modes: [{ id: "auto" }] }) },
+  } as never;
+  return { paseo, created };
+}
+
+const writeBotMarker = (home: string) =>
+  writeFileSync(join(home, "homebot.json"), JSON.stringify({ homebot: 1, id: BOT_ID, name: "Bot", main: { provider: "claude", model: "claude-opus-5-5", modeId: "auto" } }));
+
+test("staging ends in the bot's folder name, and both preparing and cleaning up remove the whole bot level", () => {
+  const home = makeHome();
+  const botId = `test-${process.pid}`;
+  const root = stagingDirOf(botId);
+  try {
+    // What the old layout, with no last level, may have left behind.
+    mkdirSync(join(root, "memory"), { recursive: true });
+    writeFileSync(join(root, "memory", "MEMORY.md"), "# Old\n");
+    const staging = prepareStaging(home, botId, []);
+    assert.equal(staging.root, root);
+    assert.equal(staging.dir, join(root, basename(home)));
+    assert.equal(staging.memoryDir, join(staging.dir, "memory"));
+    assert.equal(existsSync(join(root, "memory")), false);
+    for (const dir of [dirname(root), root, staging.dir]) assert.equal(lstatSync(dir).mode & 0o777, 0o700);
+    cleanupStaging(staging.root);
+    assert.equal(existsSync(root), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a run gets a background workspace on the staging folder in the bot's project, archived even when the agent cannot start", async () => {
+  const home = makeHome();
+  try {
+    writeBotMarker(home);
+    for (const projectId of ["prj-bot", null]) {
+      const seen: string[] = [];
+      const { paseo, created } = fakePaseo(projectId, seen, new Error("no such model"));
+      await assert.rejects(runDreamAgent(paseo, BOT_ID, home, "/staging/bot", "tidy", () => null), /could not start: no such model/);
+      assert.deepEqual(created.workspace, { source: { kind: "directory", path: "/staging/bot", projectId: projectId ?? undefined }, title: "Tidy-up", background: true });
+      assert.equal(created.agent.background, true);
+      assert.deepEqual(seen, ["archive workspace"]);
+    }
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -706,19 +779,18 @@ test("just under its cap, the nightly prompt already asks to shorten MEMORY.md",
 
 test("a run that leaves MEMORY.md too big gets exactly one more turn from the same agent, before it is archived", async () => {
   for (const { sizes, calls, refused } of [
-    { sizes: [8216, 6600], calls: ["run", "run", "archive"], refused: undefined },
-    { sizes: [8216, 8200], calls: ["run", "run", "archive"], refused: DREAM_FAILURES.memoryTooLong },
-    { sizes: [8100], calls: ["run", "archive"], refused: undefined },
+    { sizes: [8216, 6600], calls: ["run", "run", "archive", "archive workspace"], refused: undefined },
+    { sizes: [8216, 8200], calls: ["run", "run", "archive", "archive workspace"], refused: DREAM_FAILURES.memoryTooLong },
+    { sizes: [8100], calls: ["run", "archive", "archive workspace"], refused: undefined },
   ]) {
     const home = makeHome();
     try {
-      writeFileSync(join(home, "homebot.json"), JSON.stringify({ homebot: 1, id: "b_00000000-0000-4000-8000-000000000001", name: "Bot", main: { provider: "claude", model: "claude-opus-5-5", modeId: "auto" } }));
+      writeBotMarker(home);
       writeFileSync(join(home, "memory", "MEMORY.md"), indexOf(8179));
       const staging = prepareStaging(home, "bot-1", [], join(home, ".staging"));
       const seen: string[] = [];
       const prompts: string[] = [];
       const agent = {
-        workspaceId: undefined,
         run: async (text: string) => {
           seen.push("run");
           writeFileSync(join(staging.memoryDir, "MEMORY.md"), indexOf(sizes[prompts.length]));
@@ -727,14 +799,14 @@ test("a run that leaves MEMORY.md too big gets exactly one more turn from the sa
         },
         archive: async () => void seen.push("archive"),
       };
-      const paseo = { agents: { create: async () => agent }, providers: { listModels: async () => ({ models: [{ id: "claude-opus-5-5" }] }), listModes: async () => ({ modes: [{ id: "auto" }] }) } } as never;
-      const reply = await runDreamAgent(paseo, "bot-1", home, staging.dir, "tidy", () => oversizePrompt(home, staging));
+      const { paseo } = fakePaseo("prj-bot", seen, agent);
+      const reply = await runDreamAgent(paseo, BOT_ID, home, staging.dir, "tidy", () => oversizePrompt(home, staging));
       assert.deepEqual(seen, calls);
       assert.equal(reply, `reply ${sizes.length}`);
       if (sizes.length > 1) assert.match(prompts[1], /8216 bytes and \d+ lines, against a cap of 8192 bytes/);
       const v = validateDream(home, staging);
       assert.equal("refused" in v ? v.refused : undefined, refused);
-      cleanupStaging(staging.dir);
+      cleanupStaging(staging.root);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -750,7 +822,7 @@ test("a run refused for anything but MEMORY.md's size gets no follow-up turn", (
     // The live memory changed meanwhile: that refusal comes first, and the agent cannot fix it.
     writeFileSync(join(home, "memory", "hosts.md"), "# Hosts\n- Changed by a chat.\n");
     assert.equal(oversizePrompt(home, staging), null);
-    cleanupStaging(staging.dir);
+    cleanupStaging(staging.root);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
