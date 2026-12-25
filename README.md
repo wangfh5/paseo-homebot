@@ -8,7 +8,7 @@
 
 ## What stays native
 
-Open a side chat, approve a tool call, or schedule a morning briefing with the same controls you use in any Paseo workspace. Paseo handles history, notifications and permissions. Homebot adds a Bots sidebar and a Bot panel (the **Bot** button in a bot workspace's header) so you can find those chats and choose the main chat’s harness.
+Open a side chat, approve a tool call, or schedule a morning briefing with the same controls you use in any Paseo workspace. Paseo handles history, notifications and permissions. Homebot adds a Bots sidebar and a Bot panel (press the bot's icon in its workspace's header) so you can find those chats and choose the main chat’s harness.
 
 Try `/newmain` after switching from Claude Code to Codex, pi or Antigravity. The new chat starts with the same `SOUL.md`, skills and memory index. The previous conversation stays in Paseo History. For Slack, install the optional [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) plugin.
 

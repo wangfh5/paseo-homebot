@@ -1,6 +1,6 @@
 import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { z } from "zod";
-import { botMetaOf } from "../shared/rpc";
+import { botIconOf, botMetaOf } from "../shared/rpc";
 
 /**
  * The panel reads its bot from the workspace. The param is required only because Paseo lists every panel that
@@ -8,9 +8,9 @@ import { botMetaOf } from "../shared/rpc";
  */
 export const botPanelParams = z.object({ botId: z.string() });
 
-/** Keeps a "Bot" button, which opens the Bot panel in the Explorer, in the header of each of this host's bot workspaces. */
+/** Keeps a button with the bot's icon, which opens the Bot panel in the Explorer, in the header of each of this host's bot workspaces. */
 export function addBotButtons(client: PluginClientContext) {
-  const buttons = new Map<string, { botId: string; button: PluginButtonRegistration }>();
+  const buttons = new Map<string, { botId: string; svg: string | null; button: PluginButtonRegistration }>();
   let stopped = false;
   let release = () => {};
   const remove = (workspaceId: string) => {
@@ -20,7 +20,9 @@ export function addBotButtons(client: PluginClientContext) {
   // Also runs on every status change of a workspace, so it leaves a button that is already right alone.
   const sync = (ws: { id: string; metadata?: unknown }) => {
     const botId = botMetaOf(ws.metadata)?.botId;
-    if (buttons.get(ws.id)?.botId === botId) return;
+    const svg = botIconOf(ws.metadata);
+    const old = buttons.get(ws.id);
+    if (old?.botId === botId && (!old || old.svg === svg)) return;
     remove(ws.id);
     if (!botId) return;
     const button = client.addHeaderButton({
@@ -28,8 +30,9 @@ export function addBotButtons(client: PluginClientContext) {
       workspaceId: ws.id,
       button: {
         title: "Open Bot panel",
-        icon: "Bot",
-        label: "Bot",
+        // Every id in the icon starts with the bot id (scopeIds). On the web the sidebar's copy, hidden when the
+        // sidebar is, would take over this one's gradient, so these get a prefix of their own, of the same length.
+        icon: svg ? { svg: svg.replaceAll(`${botId}-`, `h${botId.slice(1)}-`) } : "Bot",
         behavior: {
           kind: "action",
           onPress: () => {
@@ -38,7 +41,7 @@ export function addBotButtons(client: PluginClientContext) {
         },
       },
     });
-    buttons.set(ws.id, { botId, button });
+    buttons.set(ws.id, { botId, svg, button });
   };
   client.paseo.workspaces
     .list({ subscribe: {}, page: { limit: 200 } })
