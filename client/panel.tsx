@@ -1149,9 +1149,9 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
   const openSlack = () => {
     setSlackError("");
     try {
-      layoutOf.open({ panelId: "homebot-channels/slack" }, { placement: { type: "explorer" } });
+      layoutOf.open({ panelId: "homebot-channels/slack", params: { botId } }, { placement: { type: "explorer" } });
     } catch {
-      setSlackError("Slack needs the homebot-channels plugin on this host.");
+      setSlackError("Slack needs the homebot-channels plugin on this host, in a version that matches this homebot.");
     }
   };
   const open = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;

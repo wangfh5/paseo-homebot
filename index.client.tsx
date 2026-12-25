@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { addBotButtons, botPanelParams } from "./client/bot-button";
 import { followNewMain, PrefsScreen } from "./client/new-main";
 import { BotPanel } from "./client/panel";
 import { BotFormScreen } from "./client/screens";
@@ -16,7 +17,8 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarHeaderItem({ id: "bots", title: "Bots", Component: BotsSection }),
     client.addScreen({ id: "open-chat", title: "Bot", Component: OpenChatScreen }),
     client.addSettingsScreen({ id: "preferences", title: "Bots", icon: "Bot", Component: PrefsScreen }),
-    client.addWorkspacePanel({ id: "bot", title: "Bot", icon: "Bot", locations: ["explorer"], Component: BotPanel }),
+    client.addWorkspacePanel({ id: "bot", title: "Bot", icon: "Bot", locations: ["explorer"], params: botPanelParams, Component: BotPanel }),
+    addBotButtons(client),
     client.addScreen({
       id: "bot-form",
       // One form for both ways; its switch can change the way after the screen opened.
