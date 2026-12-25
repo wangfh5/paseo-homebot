@@ -103,7 +103,7 @@ async function setBotMeta(paseo: PaseoApi, workspaceId: string, meta: BotWorkspa
   await paseo.workspaces.ref(workspaceId).setMetadata({ homebot: meta as unknown as JsonValue });
 }
 
-/** What a new main chat (and a worker or Slack chat, which follow it) is created with. */
+/** What a new main chat (and a worker or channel chat, which follow it) is created with. */
 export interface MainConfig {
   /** `provider/model`, as the SDK and Paseo's create_agent tool require. */
   provider: string;
