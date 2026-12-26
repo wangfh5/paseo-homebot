@@ -198,18 +198,18 @@ async function busy(paseo: PaseoApi, botId: string) {
 type Entry = Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["timeline"]["refetch"]>>["entries"][number];
 
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-/** A Slack frame's owner text, without its thread context. */
-const SLACK_FRAME = /<channel source="slack"[^>]*>\n(?:<context[^>]*>[\s\S]*?<\/context>\n)?([\s\S]*?)\n<\/channel>/g;
+/** A Slack or Feishu frame's owner text, without its thread context. */
+const CHANNEL_FRAME = /<channel source="(?:slack|feishu)"[^>]*>\n(?:<context[^>]*>[\s\S]*?<\/context>\n)?([\s\S]*?)\n<\/channel>/g;
 
 /**
  * The owner's words in a user message, or null for one the owner did not type: homebot's retire flush, a
- * slash command. A Slack frame (homebot-channels) gives only its body, never the thread's other messages.
+ * slash command. A Slack or Feishu frame (homebot-channels) gives only its body, never the thread's other messages.
  */
 export function ownerText(text: string): string | null {
   const t = text.trim();
   if (!t || t === FLUSH_PROMPT || /^\/[a-z][\w-]*(\s|$)/i.test(t)) return null;
-  if (!t.includes('<channel source="slack"')) return t;
-  const bodies = [...t.matchAll(SLACK_FRAME)].map((m) => unesc(m[1]!).trim()).filter(Boolean);
+  if (!/<channel source="(?:slack|feishu)"/.test(t)) return t;
+  const bodies = [...t.matchAll(CHANNEL_FRAME)].map((m) => unesc(m[1]!).trim()).filter(Boolean);
   return bodies.length ? bodies.join("\n") : null;
 }
 
