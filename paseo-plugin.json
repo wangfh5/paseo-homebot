@@ -3,11 +3,12 @@
   "name": "Homebot",
   "description": "A personal bot is a Paseo workspace with a memory. Use native chats, workers and schedules with shared Markdown notes you can inspect, edit and restore. Homebot tidies recent chats and reviews the structure of your notes on separate schedules.",
   "media": [
-    "assets/bot-files.png",
-    "assets/bot-workspace.png",
-    "assets/memory.png",
-    "assets/harness.png",
-    "assets/new-bot.png"
+    "assets/promo/1-folder.png",
+    "assets/promo/2-workspace.png",
+    "assets/promo/3-memory.png",
+    "assets/promo/4-models.png",
+    "assets/promo/5-schedules.png",
+    "assets/promo/6-new-bot.png"
   ],
   "requirements": {
     "paseo": ">=0.20.0"
@@ -16,7 +17,15 @@
   "translations": {
     "zh-CN": {
       "name": "Homebot",
-      "description": "一个 bot，就是一个带记忆的 Paseo 工作区。沿用原生对话、worker 和定时任务，跨模型共享可查看、编辑和恢复的 Markdown 记忆。日常整理从对话中提取新信息，每周审查梳理已有笔记的结构。"
+      "description": "一个 bot，就是一个带记忆的 Paseo 工作区。沿用原生对话、worker 和定时任务，跨模型共享可查看、编辑和恢复的 Markdown 记忆。日常整理从对话中提取新信息，每周审查梳理已有笔记的结构。",
+      "media": [
+        "assets/promo/1-folder.zh-CN.png",
+        "assets/promo/2-workspace.zh-CN.png",
+        "assets/promo/3-memory.zh-CN.png",
+        "assets/promo/4-models.zh-CN.png",
+        "assets/promo/5-schedules.zh-CN.png",
+        "assets/promo/6-new-bot.zh-CN.png"
+      ]
     }
   }
 }
