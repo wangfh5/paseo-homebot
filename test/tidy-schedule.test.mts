@@ -35,6 +35,18 @@ test("a run the host's sleep cut short is tried again after 15 minutes", () => {
   assert.equal(due({ ...seen, runs: [cut] }, night, BOT, at(7, 6, 20)), true);
 });
 
+test("a run the harness cut short is tried again after an hour, the weekly review too", () => {
+  const cut = { startedAt: at(7, 3, 30), endedAt: at(7, 3, 31), error: "usage limit", asleep: true, unfinished: true };
+  assert.equal(due({ ...seen, runs: [cut] }, night, BOT, at(7, 4, 20)), false);
+  assert.equal(due({ ...seen, runs: [cut] }, night, BOT, at(7, 4, 32)), true);
+  // Out of retries, the last one is a plain failure and uses the night up.
+  assert.equal(due({ ...seen, runs: [cut, { startedAt: at(7, 8, 40), endedAt: at(7, 8, 41), error: "usage limit" }] }, night, BOT, at(7, 12)), false);
+  const start = at(13, 5) + offsetOf(BOT);
+  const review = { ...cut, startedAt: start, endedAt: start + 60_000 };
+  assert.equal(restructureDue([review], { on: true }, at(1, 12), BOT, start + 30 * 60_000), false);
+  assert.equal(restructureDue([review], { on: true }, at(1, 12), BOT, start + 62 * 60_000), true);
+});
+
 test("once a week: not while one applied in the six nights before", () => {
   const week = { on: true, every: "week" as const };
   assert.equal(due({ ...seen, through: at(3, 4) }, week, BOT, at(7, 9)), false);
