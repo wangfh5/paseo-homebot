@@ -45,7 +45,7 @@ import { type PaseoApi, currentHandle } from "./handle";
 import { type HomebotJson, mainProvider, readMarker, writeMarker } from "./home";
 import { dateOf, facts } from "./memory-lines";
 import { scanStructure, traceFacts, traceRefusal, traceWarnings } from "./structure";
-import { FAILURES_TO_TURN_OFF, type Setting, due, failuresInARow, restructureDue, slotOf, weekSlotOf } from "./tidy-schedule";
+import { FAILURES_TO_TURN_OFF, MAX_UNFINISHED_RETRIES, type Setting, due, failuresInARow, restructureDue, slotOf, weekSlotOf } from "./tidy-schedule";
 
 const TICK_MS = 5 * 60_000;
 /** A tidy-up still going after this long is stopped and recorded as failed. */
@@ -72,6 +72,7 @@ interface Run {
   chats?: number;
   error?: string;
   asleep?: boolean;
+  unfinished?: boolean;
   changed?: boolean;
   changeId?: string;
   /** Set on weekly structure review runs; nightly tidy-up runs leave it out. */
@@ -265,6 +266,8 @@ async function chatsSince(paseo: PaseoApi, botId: string, since: number): Promis
 // --- the AutoDream run
 
 class Failed extends Error {}
+/** The harness ended the turn with an error, such as a usage limit: worth another try later. */
+class Unfinished extends Failed {}
 
 /**
  * The AutoDream run uses the main chat's provider, model and thinking option, with unattended file-editing
@@ -321,7 +324,7 @@ export async function runDreamAgent(paseo: PaseoApi, botId: string, home: string
       const turn = async (text: string) => {
         const result = await agent.run(text, { timeoutMs: Math.max(1, deadline - Date.now()) });
         if (result.status === "timeout") throw new Failed(`The ${label} ran past its ${RUN_LIMIT_MS / 60_000} minutes.`);
-        if (result.status !== "idle") throw new Failed(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
+        if (result.status !== "idle") throw new (result.status === "error" ? Unfinished : Failed)(`The ${label}'s turn did not finish${result.error ? `: ${result.error}` : "."}`);
         return result.lastMessage ?? "";
       };
       const reply = await turn(prompt);
@@ -455,9 +458,11 @@ async function tidy(paseo: PaseoApi, botId: string, home: string, by: Run["by"],
     const sameKind = review ? reviewRuns(state) : tidyRuns(state);
     const priorConcurrent = sameKind.filter((r) => r.startedAt >= slot && r.error === DREAM_FAILURES.concurrentChange).length;
     const isTransientConcurrent = message === DREAM_FAILURES.concurrentChange && priorConcurrent < MAX_CONCURRENT_RETRIES;
+    const priorUnfinished = sameKind.filter((r) => r.startedAt >= slot && r.unfinished).length;
+    const isUnfinished = error instanceof Unfinished && priorUnfinished < MAX_UNFINISHED_RETRIES;
     outcome = slept()
       ? { error: `The host slept during the ${label}; it tries again.`, asleep: true }
-      : { error: message, ...(isTransientConcurrent ? { asleep: true } : {}) };
+      : { error: message, ...(isUnfinished ? { asleep: true, unfinished: true } : isTransientConcurrent ? { asleep: true } : {}) };
   } finally {
     if (staging) cleanupStaging(staging.root);
   }

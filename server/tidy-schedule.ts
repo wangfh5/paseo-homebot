@@ -8,6 +8,10 @@ export const HOURS = { from: 3, until: 8 };
 const SPREAD_MS = 60 * 60_000;
 /** After a run the host's sleep cut short, the night is tried again no sooner than this. */
 const ASLEEP_RETRY_MS = 15 * 60_000;
+/** After a run whose turn the harness cut short (a usage limit, an outage), the wait is longer. */
+const UNFINISHED_RETRY_MS = 60 * 60_000;
+/** Hourly retries per night or review: enough to outlast a 5-hour usage limit. */
+export const MAX_UNFINISHED_RETRIES = 5;
 /** Failed runs in a row (since it was last turned on) that turn the tidy-up off. */
 export const FAILURES_TO_TURN_OFF = 10;
 const DAY_MS = 24 * 60 * 60_000;
@@ -18,6 +22,8 @@ export interface ScheduleRun {
   error?: string;
   /** Failed while the host slept: neither a failure nor a success, and the night is tried again. */
   asleep?: boolean;
+  /** Set with `asleep` when the harness ended the turn with an error: tried again an hour later. */
+  unfinished?: boolean;
 }
 export interface Schedule {
   /** Chats are read from here on: when the last tidy-up that applied started. */
@@ -49,12 +55,12 @@ export function slotOf(now: number) {
 /** The bot's fixed start within the night, from its id: the same every night and on every host. */
 export const offsetOf = (botId: string) => createHash("sha256").update(botId).digest().readUInt32BE(0) % SPREAD_MS;
 
-/** Whether the night already had its run. A run the host's sleep cut short never uses it up. */
+/** Whether the night already had its run. A run to be tried again (`asleep`) never uses it up. */
 export function slotTaken(runs: ScheduleRun[], slot: number, now: number) {
   const since = runs.filter((r) => r.startedAt >= slot);
   if (since.some((r) => !r.asleep)) return true;
   const cut = since.at(-1);
-  return cut !== undefined && now - (cut.endedAt ?? cut.startedAt) < ASLEEP_RETRY_MS;
+  return cut !== undefined && now - (cut.endedAt ?? cut.startedAt) < (cut.unfinished ? UNFINISHED_RETRY_MS : ASLEEP_RETRY_MS);
 }
 
 /**
