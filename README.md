@@ -4,7 +4,7 @@
 
 [Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
-![Your bot is just a folder: a Paseo workspace with a memory, whose soul, skills and notes are plain files you own](assets/promo/1-folder.png)
+![Your bot is just a folder: SOUL.md is who it is, .agents/skills what it can do, memory what it knows, homebot.json its model and settings](assets/promo/1-folder.png)
 
 ## What stays native
 
@@ -26,21 +26,27 @@ paseo plugin ls                                                    # homebot: ru
 
 Paseo compiles the TypeScript itself: no build step and no runtime npm dependencies. Then press "+" next to Bots in the sidebar.
 
+![Name it, pick a face: the New bot form with a name, model, thinking level, icon and parent folder](assets/promo/6-new-bot.png)
+
 Select a bot under **Bots** on the left. In the **Bot** panel on the right, open **Main chat harness** to choose a model, thinking level and mode for the next main chat.
 
 The first row, **Profile**, lists this host's Paseo agent profiles (Settings › Host › Agent profiles) and None, each with its icon, name and what it sets ("Claude · Opus 5.5 · Auto mode · Medium"). Picking one fills Model, Thinking and Mode in one go, and **Save** writes those values; the bot keeps no link to the profile, so editing or deleting the profile later changes nothing, and a home copied to a host without that profile still runs. The row shows the profile the three rows exactly match, else None, and follows any edit to them; the Bot panel names the matching profile too. Only a profile's provider, model, mode and thinking level apply: its provider options and system prompt are ignored. Profiles whose provider is not available on this host are left out, and the row is hidden when none is left.
 
-![Change the model, keep the bot: the Main chat harness sheet with its Profile and Model pickers](assets/promo/4-models.png)
+![Paseo workspace with the Bots sidebar, the Main chat harness sheet (Profile, Model, Thinking, Mode) and the Bot panel with its Schedules](assets/harness.png)
 
 ## What Homebot adds to memory
 
 Open `memory/MEMORY.md` in Files to see what carries across chats. Each dated line records a fact or points to a topic file you can edit. Orca bots and Claude Code auto memory use the same index-and-topics layout.
+
+![A bot's files beside a chat: skills, the memory index with its topic files, and SOUL.md](assets/bot-files.png)
 
 - **Chat tidy-up** reads recent conversations and saves durable facts and preferences. Expand **Last run** to see the summary and index diff.
 - **Structure review** looks at existing notes on Sundays. It can split mixed topics, merge small files and repair links. Suggestions come from a local scan and are visible even before the first review.
 - **Memory → History** shows changes from both tasks. Restore returns the memory files to a previous snapshot and can overwrite newer edits. The log keeps the restore entry.
 
 ![Tell it once: a preference mentioned to Claude is saved to memory by the chat tidy-up, and a later Codex chat follows it](assets/promo/3-memory.png)
+
+<p align="center"><a href="assets/memory-panel.png"><img src="assets/memory-panel.png" alt="Memory section of the Bot panel: the last tidy-up with its summary and MEMORY.md diff, and the weekly structure review with its suggestions" width="480"></a></p>
 
 ## Layout
 

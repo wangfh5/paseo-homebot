@@ -7,7 +7,8 @@
     "assets/promo/2-workspace.png",
     "assets/promo/3-memory.png",
     "assets/promo/4-models.png",
-    "assets/promo/5-schedules.png"
+    "assets/promo/5-schedules.png",
+    "assets/promo/6-new-bot.png"
   ],
   "requirements": {
     "paseo": ">=0.20.0"
@@ -22,7 +23,8 @@
         "assets/promo/2-workspace.zh-CN.png",
         "assets/promo/3-memory.zh-CN.png",
         "assets/promo/4-models.zh-CN.png",
-        "assets/promo/5-schedules.zh-CN.png"
+        "assets/promo/5-schedules.zh-CN.png",
+        "assets/promo/6-new-bot.zh-CN.png"
       ]
     }
   }
