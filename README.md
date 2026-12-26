@@ -4,13 +4,15 @@
 
 [Overview](OVERVIEW.md) · [中文概览](OVERVIEW.zh-CN.md) · [Implementation notes](docs/DESIGN.md)
 
-![A bot is an ordinary Paseo workspace: its soul, skills and memory in Files, beside the main chat](assets/bot-files.png)
+![Your bot is just a folder: a Paseo workspace with a memory, whose soul, skills and notes are plain files you own](assets/promo/1-folder.png)
 
 ## What stays native
 
 Open a side chat, approve a tool call, or schedule a morning briefing with the same controls you use in any Paseo workspace. Paseo handles history, notifications and permissions. Homebot adds a Bots sidebar and a Bot panel (press the bot's icon in its workspace's header) so you can find those chats and choose the main chat’s harness.
 
 Try `/newmain` after switching from Claude Code to Codex, pi or Antigravity. The new chat starts with the same `SOUL.md`, skills and memory index. The previous conversation stays in Paseo History. For Slack or Feishu, install the optional [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) plugin.
+
+![A bot workspace: the Bots sidebar, a chat, and the Bot panel with its chats, schedules and memory](assets/promo/2-workspace.png)
 
 ## Install
 
@@ -28,7 +30,7 @@ Select a bot under **Bots** on the left. In the **Bot** panel on the right, open
 
 The first row, **Profile**, lists this host's Paseo agent profiles (Settings › Host › Agent profiles) and None, each with its icon, name and what it sets ("Claude · Opus 5.5 · Auto mode · Medium"). Picking one fills Model, Thinking and Mode in one go, and **Save** writes those values; the bot keeps no link to the profile, so editing or deleting the profile later changes nothing, and a home copied to a host without that profile still runs. The row shows the profile the three rows exactly match, else None, and follows any edit to them; the Bot panel names the matching profile too. Only a profile's provider, model, mode and thinking level apply: its provider options and system prompt are ignored. Profiles whose provider is not available on this host are left out, and the row is hidden when none is left.
 
-![Paseo workspace with the Bots sidebar, the Main chat harness sheet (Profile, Model, Thinking, Mode) and the Bot panel with its Schedules](assets/harness.png)
+![Change the model, keep the bot: the Main chat harness sheet with its Profile and Model pickers](assets/promo/4-models.png)
 
 ## What Homebot adds to memory
 
@@ -38,10 +40,7 @@ Open `memory/MEMORY.md` in Files to see what carries across chats. Each dated li
 - **Structure review** looks at existing notes on Sundays. It can split mixed topics, merge small files and repair links. Suggestions come from a local scan and are visible even before the first review.
 - **Memory → History** shows changes from both tasks. Restore returns the memory files to a previous snapshot and can overwrite newer edits. The log keeps the restore entry.
 
-<p align="center">
-  <a href="assets/bot-workspace.png"><img src="assets/bot-workspace.png" alt="Bot panel with chats, schedules with their recent runs, and Chat tidy-up" width="390" align="middle"></a>
-  <a href="assets/memory.png"><img src="assets/memory.png" alt="Last run expanded to show a new preference and a changed meeting time in MEMORY.md" width="390" align="middle"></a>
-</p>
+![Tell it once: a preference mentioned to Claude is saved to memory by the chat tidy-up, and a later Codex chat follows it](assets/promo/3-memory.png)
 
 ## Layout
 
@@ -113,7 +112,7 @@ The **Schedules** section of the Bot panel shows one row per schedule: provider 
 - A followed schedule edited elsewhere (Paseo's schedule page, the CLI, a chat with Paseo's tools) no longer matches what Homebot last wrote; it turns Custom and is never overwritten.
 - A schedule Homebot sees for the first time follows only if it already runs as a followed one would (an unset model or thinking level counts as the default Paseo lists); otherwise it starts Custom. So turning this on changes no schedule.
 
-<p align="center"><a href="assets/schedule-history.png"><img src="assets/schedule-history.png" alt="Schedule history listing runs newest first, with chips to filter by schedule" width="390"></a></p>
+![It works while you are away: schedules with their recent runs, and the schedule history, newest first, with chips to filter by schedule](assets/promo/5-schedules.png)
 
 Custom schedule ids are kept in `homebot.json` as `customSchedules`; delete an id there to make that schedule follow again. Paseo's plugin SDK has no schedule calls, so the plugin opens one client connection to its own daemon (as its self-connection does) for listing, updating, pausing, resuming and running schedules; Paseo's CLI and MCP tools cannot set a schedule's thinking level, this connection can. Prompt, cadence and deletion stay in Paseo's schedule page or CLI; plugins cannot open that page, so a schedule's id is shown to find it there.
 
