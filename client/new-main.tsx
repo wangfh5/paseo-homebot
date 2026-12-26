@@ -49,7 +49,7 @@ export function ConfirmNewMain({ open, onOpenChange, onConfirm, colors }: { open
     <Modal title="Start a new main chat?" icon={<Icon name="MessageCirclePlus" size={16} color={colors.foreground} />} open={open} onOpenChange={onOpenChange}>
       <Modal.Content>
         <Text style={text}>
-          The current main chat is archived (find it in History) and a fresh one starts from the bot's soul and memory. Tonight's memory tidy-up still reads the old chat. Slack chats and side chats are not affected.
+          The current main chat is archived (find it in History) and a fresh one starts from the bot's soul and memory. Tonight's memory tidy-up still reads the old chat. Channel chats and side chats are not affected.
         </Text>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: dontAsk }} onPress={() => setDontAsk(!dontAsk)} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Icon name={dontAsk ? "SquareCheck" : "Square"} size={16} color={dontAsk ? colors.accent : colors.foregroundMuted} />

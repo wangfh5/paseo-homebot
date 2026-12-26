@@ -108,7 +108,7 @@ function BotRow({ wsRef, hostLabel, colors, open }: {
   const mainAgentId = bot?.meta?.mainAgentId ?? "";
   // The client store holds no archived agents, so a main missing here is not live: the host makes one.
   const [main] = useAgents({ hosts: [wsRef.hostId], where: (a) => a.id === mainAgentId });
-  // Everything the bot runs (the main, side chats, Slack chats and workers in its workspace, schedule runs in
+  // Everything the bot runs (the main, side chats, channel chats and workers in its workspace, schedule runs in
   // their own workspaces of the bot's project), read from Paseo's own workspace status, which alone sees pending
   // permissions.
   const groups = useWorkspaces({
@@ -118,7 +118,7 @@ function BotRow({ wsRef, hostLabel, colors, open }: {
   });
   const ids = new Set(groups.flatMap((g) => g.items.map((ref) => ref.id)));
   // Unread finishes, minus those already seen elsewhere: workers report to the chat that started them, and a
-  // channel plugin marks a chat whose last reply it delivered (homebot-channels: Slack) with `homebotDelivered`.
+  // channel plugin marks a chat whose last reply it delivered (homebot-channels) with `homebotDelivered`.
   const [unread] = useAgents({
     hosts: [wsRef.hostId],
     where: (a) =>

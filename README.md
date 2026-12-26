@@ -10,7 +10,7 @@
 
 Open a side chat, approve a tool call, or schedule a morning briefing with the same controls you use in any Paseo workspace. Paseo handles history, notifications and permissions. Homebot adds a Bots sidebar and a Bot panel (press the bot's icon in its workspace's header) so you can find those chats and choose the main chat’s harness.
 
-Try `/newmain` after switching from Claude Code to Codex, pi or Antigravity. The new chat starts with the same `SOUL.md`, skills and memory index. The previous conversation stays in Paseo History. For Slack, install the optional [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) plugin.
+Try `/newmain` after switching from Claude Code to Codex, pi or Antigravity. The new chat starts with the same `SOUL.md`, skills and memory index. The previous conversation stays in Paseo History. For Slack or Feishu, install the optional [Homebot Channels](https://github.com/wangfh5/paseo-homebot-channels) plugin.
 
 ## Install
 
@@ -65,7 +65,7 @@ flowchart LR
   Home -- "read at every chat" --> H --> Paseo
   P["Homebot"] -. "organizes chats" .-> W
   P -. "tidies and reviews" .-> M
-  C["homebot-channels (optional): Slack"] -. "adds Slack chats" .-> W
+  C["homebot-channels (optional): Slack, Feishu"] -. "adds channel chats" .-> W
 ```
 
 | Path | What |

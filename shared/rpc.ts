@@ -88,7 +88,7 @@ export const botMainRpc = defineRpc({
   }),
 });
 
-/** Writes homebot.json's main after checking it; the next main chat (and workers, Slack chats, tidy-ups) use it. */
+/** Writes homebot.json's main after checking it; the next main chat (and workers, channel chats, tidy-ups) use it. */
 export const botSetMainRpc = defineRpc({
   name: "bot.main.set",
   input: z.object({

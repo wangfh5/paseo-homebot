@@ -1010,7 +1010,7 @@ function MainHarness({ botId, onNewMain, styles }: { botId: string; onNewMain: (
       </SettingsCard>
       <Modal title="Main chat harness" icon={<Icon name="Cpu" size={16} color={styles.title.color} />} open={open} onOpenChange={setOpen}>
         <Modal.Content>
-        <Text style={styles.hint}>Slack chats and fallback workers use this, mode included; following schedules take the model but run unattended.</Text>
+        <Text style={styles.hint}>Channel chats and fallback workers use this, mode included; following schedules take the model but run unattended.</Text>
         {current ? (
           <HarnessForm
             value={current}
@@ -1070,7 +1070,7 @@ function archiveLabel(hours: number | null) {
   return hours >= 24 && hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
 }
 
-/** Auto-archive idle channel side chats (Slack and future channels); manual side chats are untouched. */
+/** Auto-archive idle channel side chats (Slack, Feishu); manual side chats are untouched. */
 function ChannelArchive({ botId, styles }: { botId: string; styles: Styles }) {
   const fetch = useRpc(botChannelsRpc);
   const query = useQuery({ queryKey: ["homebot.channels", botId], queryFn: () => fetch({ botId }) });
@@ -1089,7 +1089,7 @@ function ChannelArchive({ botId, styles }: { botId: string; styles: Styles }) {
       {open ? (
         <>
           <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-            <Text style={styles.hint}>Idle chats from Slack and other channels (manual side chats stay open)</Text>
+            <Text style={styles.hint}>Idle Slack and Feishu chats (manual side chats stay open)</Text>
           </View>
           <View style={styles.segments}>
             {ARCHIVE_PRESETS.map(({ hours, label }, i) => {
@@ -1126,6 +1126,24 @@ function ChannelArchive({ botId, styles }: { botId: string; styles: Styles }) {
   );
 }
 
+/**
+ * Opens the bot's tab for one channel. The tabs belong to the separate homebot-channels plugin; homebot only knows
+ * their panel ids.
+ */
+function ChannelRow({ id, label, botId, workspaceId }: { id: "slack" | "feishu"; label: string; botId: string; workspaceId: string }) {
+  const layout = useWorkspaceLayout(workspaceId);
+  const [error, setError] = useState("");
+  const open = () => {
+    setError("");
+    try {
+      layout.open({ panelId: `homebot-channels/${id}`, params: { botId } }, { placement: { type: "explorer" } });
+    } catch {
+      setError(`${label} needs the homebot-channels plugin on this host, in a version that matches this homebot.`);
+    }
+  };
+  return <SettingsAction label={label} hint={`The bot's ${label} channel tab`} error={error || null} actionLabel="Open" onPress={open} />;
+}
+
 export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorkspacePanelProps) {
   const styles = useMemo(() => makeStyles(theme, layout.compact), [theme, layout.compact]);
   const hb = useWorkspace(workspaceId, (ws) => botMetaOf(ws.metadata));
@@ -1144,16 +1162,6 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
   const retire = useMutation({ mutationFn: useRpc(botRetireRpc) });
   const [confirmRetire, setConfirmRetire] = useState(false);
   const layoutOf = useWorkspaceLayout(workspaceId);
-  const [slackError, setSlackError] = useState("");
-  // The Slack tab belongs to the separate homebot-channels plugin; homebot only knows its panel id.
-  const openSlack = () => {
-    setSlackError("");
-    try {
-      layoutOf.open({ panelId: "homebot-channels/slack", params: { botId } }, { placement: { type: "explorer" } });
-    } catch {
-      setSlackError("Slack needs the homebot-channels plugin on this host, in a version that matches this homebot.");
-    }
-  };
   const open = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;
   useEffect(() => {
     if (rotatingFrom === undefined || !mainId || mainId === rotatingFrom) return;
@@ -1207,7 +1215,8 @@ export function BotPanel({ theme, layout, workspaceId, navigation }: PluginWorks
               {hb.home}
             </Text>
           </View>
-          <SettingsAction label="Slack" hint="The bot's Slack channel tab" error={slackError || null} actionLabel="Open" onPress={openSlack} />
+          <ChannelRow id="slack" label="Slack" botId={botId} workspaceId={workspaceId} />
+          <ChannelRow id="feishu" label="Feishu" botId={botId} workspaceId={workspaceId} />
           <ChannelArchive botId={botId} styles={styles} />
         </SettingsCard>
       </SettingsSection>
