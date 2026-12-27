@@ -22,7 +22,7 @@ Open **Bot → Memory** to control two independent tasks. Times are local to the
 - **Structure review** examines existing memory on Sundays from 5 AM. It can make up to three adjustments, such as splitting mixed topics, merging small files or repairing links. Select **Review now** to run it manually. **Suggestions** come from a local file scan that needs no model call, so they can appear before the first review.
 - **History** keeps the last 15 changes across both tasks. **Restore** returns memory files to the snapshot before a selected change and can overwrite later edits. Each restore saves a snapshot of its own. The running log in `memory/tidy-log.md` records restores and stays intact.
 
-Both tasks work on a temporary copy. Homebot checks paths, file sizes and concurrent edits before applying changes. Structure review also traces facts across files. A few unmatched facts produce warnings in History. Too many block the update.
+If a task is cut short by a usage limit or an outage, Homebot tries again every hour, up to five times. Both tasks work on a temporary copy. Homebot checks paths, file sizes and concurrent edits before applying changes. Structure review also traces facts across files. A few unmatched facts produce warnings in History. Too many block the update.
 
 ## Using it
 
