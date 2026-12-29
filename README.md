@@ -158,12 +158,12 @@ node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/   # client audit: no hits
 ```
 
-Test only in an isolated daemon, never in `~/.paseo`:
+Test only in an isolated daemon, never in `~/.paseo`. Dictation is off in its config because a fresh home would otherwise download a 482 MB speech model:
 
 ```bash
 H=/path/to/scratch/dhome            # not under ~/.paseo
 mkdir -p $H && cat > $H/config.json <<'EOF'
-{ "daemon": { "listen": "127.0.0.1:6951", "relay": { "enabled": false } }, "pluginsEnabled": true, "features": { "webUi": { "enabled": true } } }
+{ "daemon": { "listen": "127.0.0.1:6951", "relay": { "enabled": false } }, "pluginsEnabled": true, "features": { "webUi": { "enabled": true }, "dictation": { "enabled": false } } }
 EOF
 env -i HOME=$HOME USER=$USER PATH="$(dirname "$(command -v paseo)"):$(dirname "$(command -v node)"):$(dirname "$(command -v claude)"):/usr/bin:/bin" paseo daemon start --home $H
 p() { env -u PASEO_HOME -u PASEO_AGENT_ID -u PASEO_AGENT_CWD -u PASEO_WORKSPACE_ID paseo --host 127.0.0.1:6951 "$@"; }
