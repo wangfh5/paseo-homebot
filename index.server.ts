@@ -19,6 +19,7 @@ import {
 } from "./server/bots";
 import { capture, closeSelfConnection, selfConnectSoon } from "./server/handle";
 import { registerHooks } from "./server/hooks";
+import { withLastingPaseo } from "./server/lasting-paseo";
 import {
   clearOrphans,
   dismissOrphanPrompt,
@@ -60,7 +61,8 @@ import {
 } from "./shared/rpc";
 import { homebotPrefs } from "./shared/settings";
 
-export default function contribute(server: PluginServerContext) {
+export default function contribute(host: PluginServerContext) {
+  const server = withLastingPaseo(host);
   setNotifications(server.notifications);
   setOrphanNotifications(server.notifications);
   // Read only by the app (the Bot panel's confirm step); registered so the host stores it.

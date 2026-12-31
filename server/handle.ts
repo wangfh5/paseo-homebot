@@ -5,8 +5,8 @@ import { join } from "node:path";
 
 export type PaseoApi = PluginHandlerContext["paseo"];
 
-// Plugin code gets the Paseo API only inside a hook, RPC or tool call. Every one carries the same long-lived
-// handle, so the first one seen is kept. After a daemon restart with no app open, nothing calls in, so the
+// Plugin code gets the Paseo API only inside a hook, RPC or tool call. Every one carries a long-lived
+// handle (see lasting-paseo.ts), so the first one seen is kept. After a daemon restart with no app open, nothing calls in, so the
 // plugin connects to its own daemon as a client instead.
 
 let captured: PaseoApi | null = null;
