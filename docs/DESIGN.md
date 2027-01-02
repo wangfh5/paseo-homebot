@@ -43,7 +43,7 @@ Agents of every provider become bot chats. Paseo runs them all in the home, so C
 ## 2. Home folder and `homebot.json`
 
 ```json
-{ "homebot": 1, "id": "b_<uuid>", "name": "Atlas", "main": { "provider": "claude", "model": "claude-haiku-4-5", "modeId": "auto" } }
+{ "homebot": 1, "id": "b_<uuid>", "name": "Atlas", "main": { "provider": "claude", "model": "claude-haiku-4-5-20251001", "modeId": "auto" } }
 ```
 
 - A folder is a bot home only if `homebot.json` is a regular file of at most 16 KB (opened non-blocking and checked with `fstat`), parses, has `homebot: 1` and an `id` matching `^b_[0-9a-f-]{36}$`.
@@ -232,4 +232,4 @@ Message channels are a separate plugin on top of this one, [homebot-channels](ht
 
 ## Testing
 
-Only in an isolated daemon, never in `~/.paseo`; see README.md. Test homes go in `/private/tmp/homebot-it-<name>` (a home cannot live under a Claude scratchpad); delete them and the `~/.claude/projects/*` folders they create afterwards. Use `claude-haiku-4-5` for turns.
+Only in an isolated daemon, never in `~/.paseo`; see README.md. Test homes go in `/private/tmp/homebot-it-<name>` (a home cannot live under a Claude scratchpad); delete them and the `~/.claude/projects/*` folders they create afterwards. Use `claude-haiku-4-5-20251001` for turns.

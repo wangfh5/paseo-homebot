@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -12,7 +13,7 @@ const TMP = process.platform === "darwin" ? "/private/tmp" : "/tmp";
 const ROOT = `${TMP}/hb-tidy-it-${process.pid}`;
 const PH = `${ROOT}/ph`;
 const PROVIDER = process.env.IT_PROVIDER || "claude";
-const MODEL = process.env.IT_MODEL || (PROVIDER === "antigravity" ? "gemini-4-neon" : "claude-haiku-4-5");
+const MODEL = process.env.IT_MODEL || (PROVIDER === "antigravity" ? "gemini-4-neon" : "claude-haiku-4-5-20251001");
 
 const port = await new Promise((r) => {
   const s = createServer().listen(0, "127.0.0.1", () => {
@@ -56,9 +57,10 @@ async function checkPlacement(title) {
   const { entries } = await paseo.agents.list({ filter: { includeArchived: true, includeBackground: true }, page: { limit: 200 } });
   const agent = entries.map((e) => e.agent).find((a) => a.labels?.["homebot.tidy"] === bot.botId && a.title === title);
   assert(agent?.archivedAt, `no archived "${title}" agent`);
-  // The daemon's own registry (renamed after 0.19): the API lists no archived workspace.
-  const file = ["workspaces.v2.json", "workspaces.json"].map((f) => `${PH}/projects/${f}`).find(existsSync);
-  const stored = JSON.parse(readFileSync(file, "utf8"));
+  // The daemon's own registry (in paseo.db since 0.23): the API lists no archived workspace.
+  const db = new DatabaseSync(`${PH}/paseo.db`, { readOnly: true });
+  const stored = db.prepare("SELECT record_json FROM workspaces").all().map((row) => JSON.parse(row.record_json));
+  db.close();
   const [run, own] = [agent.workspaceId, bot.workspaceId].map((id) => stored.find((w) => w.workspaceId === id));
   const projects = cli(["project", "ls", "--json"]);
   console.log(`   ${title}: cwd ${agent.cwd}, project ${run.projectId} (bot's: ${own.projectId}), workspace archived ${run.archivedAt}\n   project ls: ${projects.replace(/\s+/g, " ")}`);
