@@ -154,7 +154,7 @@ Create a new bot, then ask it: "Read `~/.hermes` (persona, memory, skills). Fold
 npm install
 npm run typecheck
 npm test                     # memory tidy-up (staging, validation, restore, scheduling), schedules following the main chat
-node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5 (paseo CLI on PATH, Claude signed in; ~1 min)
+node test/tidy-it.mjs        # tidy-up in an isolated daemon on claude-haiku-4-5-20251001 (paseo CLI on PATH, Claude signed in; ~1 min)
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/   # client audit: no hits
 ```
 
